@@ -42,6 +42,7 @@ def _settings() -> Settings:
         rate_limit_max_requests_stat=30,
         rate_limit_max_requests_predict=30,
         rate_limit_max_requests_search=60,
+        rate_limit_max_requests_quotes=30,
         rate_limit_fail_open=True,
         redis_url="",
         redis_prefix="test",

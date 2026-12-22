@@ -20,7 +20,7 @@ def test_invalid_prediction_input_is_422(method, invalid, monkeypatch):
     def no_provider(**_):
         pytest.fail("Invalid input reached the market data provider")
 
-    monkeypatch.setattr("backend.services.prediction.fetch_close_prices", no_provider)
+    monkeypatch.setattr("backend.services.context.fetch_close_prices", no_provider)
     with TestClient(create_app(), raise_server_exceptions=False) as client:
         payload = {"symbol": "AAPL", "engine": "stat", **invalid}
         response = getattr(client, method)(
@@ -88,7 +88,7 @@ def test_crash_keeps_security_and_cors_headers(monkeypatch):
     def crash(**_):
         raise RuntimeError("private details")
 
-    monkeypatch.setattr("backend.services.prediction.fetch_close_prices", crash)
+    monkeypatch.setattr("backend.services.context.fetch_close_prices", crash)
     with TestClient(create_app(), raise_server_exceptions=False) as client:
         response = client.post(
             "/api/predict",

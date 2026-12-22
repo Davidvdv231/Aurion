@@ -24,6 +24,7 @@ from backend.runtime import BlockingTaskRunner
 from backend.services.cache import CacheBackend
 from backend.services.metrics import PredictionMetrics
 from backend.services.rate_limit import RateLimiter
+from backend.services.single_flight import SingleFlight
 
 
 class _JsonFormatter(logging.Formatter):
@@ -287,11 +288,13 @@ def create_app() -> FastAPI:
         app.state.rate_limiter = RateLimiter(settings)
         app.state.metrics = PredictionMetrics()
         app.state.boot_time = _BOOT_TIME
-        app.state.blocking_runner = BlockingTaskRunner(
-            max_workers=settings.executor_max_workers,
-            max_in_flight_calls=settings.executor_max_workers,
-            thread_name_prefix="aurion",
+        app.state.provider_runner = BlockingTaskRunner(
+            max_workers=settings.executor_max_workers, thread_name_prefix="aurion-provider"
         )
+        app.state.compute_runner = BlockingTaskRunner(
+            max_workers=settings.executor_max_workers, thread_name_prefix="aurion-compute"
+        )
+        app.state.single_flight = SingleFlight()
         logger.info(
             "startup.complete", extra={"boot_ms": round((time.monotonic() - _BOOT_TIME) * 1000)}
         )
@@ -299,7 +302,8 @@ def create_app() -> FastAPI:
             yield
         finally:
             logger.info("shutdown.start")
-            app.state.blocking_runner.shutdown(wait=True, cancel_futures=True)
+            for runner in (app.state.provider_runner, app.state.compute_runner):
+                runner.shutdown(wait=True, cancel_futures=True)
             cache: CacheBackend | None = getattr(app.state, "cache_backend", None)
             if cache is not None:
                 await cache.close()

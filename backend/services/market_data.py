@@ -350,21 +350,40 @@ def _require_recent_prices(series: MarketSeries) -> None:
     )
 
 
-def fetch_close_prices(
-    symbol: str,
-    asset_type: AssetType,
-    cache_backend: CacheBackend,
-    settings: Settings,
-) -> MarketSeries:
-    candidates = candidate_symbols(symbol, asset_type=asset_type)
-    key = _history_key(candidates, asset_type)
+def history_identity(symbol: str, asset_type: AssetType) -> str:
+    """The same text for every spelling of one asset."""
+    return f"{asset_type}:{candidate_symbols(symbol, asset_type)[0]}"
+
+
+def read_cached_prices(
+    symbol: str, asset_type: AssetType, cache_backend: CacheBackend
+) -> MarketSeries | None:
+    """The stored history, or None when it has to be downloaded.
+
+    Raises when a recent lookup already showed that the symbol is unknown or no longer trades.
+    """
+    key = _history_key(candidate_symbols(symbol, asset_type), asset_type)
     cached = _read_cached_history(cache_backend, key, asset_type)
     if cached is not None:
         _require_recent_prices(cached)
         return cached
     if cache_backend.get_json(f"unknown:{key}"):
         _raise_not_found(asset_type)
+    return None
 
+
+def fetch_close_prices(
+    symbol: str,
+    asset_type: AssetType,
+    cache_backend: CacheBackend,
+    settings: Settings,
+) -> MarketSeries:
+    cached = read_cached_prices(symbol, asset_type, cache_backend)
+    if cached is not None:
+        return cached
+
+    candidates = candidate_symbols(symbol, asset_type=asset_type)
+    key = _history_key(candidates, asset_type)
     found = _download_bars(candidates, asset_type, settings)
     if found is None:
         cache_backend.set_json(f"unknown:{key}", True, UNKNOWN_SYMBOL_TTL_SECONDS)

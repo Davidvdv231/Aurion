@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from backend.services.market_data import _serialize_close_series
+from backend.services.market_data import HISTORY_CACHE_VERSION
 from backend.ticker_catalog import top_catalog_tickers
 
 with patch("backend.config._load_local_env"):
@@ -19,16 +19,17 @@ original_lifespan = app.router.lifespan_context
 @asynccontextmanager
 async def lifespan(application):
     async with original_lifespan(application):
-        for symbol, asset_type, scale in [("AAPL", "stock", 100), ("BTC", "crypto", 50_000)]:
+        for symbol, asset_type, scale in [("AAPL", "stock", 100), ("BTC-USD", "crypto", 50_000)]:
             dates = pd.date_range(end=pd.Timestamp.now().normalize(), periods=260, freq="D")
             close = pd.Series(scale * np.exp(np.linspace(0, 0.15, 260)), index=dates)
             application.state.cache_backend.set_json(
-                f"history:{asset_type}:{symbol}",
+                f"history:v{HISTORY_CACHE_VERSION}:{asset_type}:{symbol}",
                 {
                     "provider": "test-fixture",
                     "resolved_symbol": symbol,
                     "currency": "USD",
-                    "points": _serialize_close_series(close),
+                    "dates": [day.date().isoformat() for day in dates],
+                    "columns": {"Close": close.tolist()},
                 },
                 3600,
             )

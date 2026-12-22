@@ -12,7 +12,7 @@ logger = logging.getLogger("stock_predictor.features")
 # Largest rolling window across all features (sma_50 → rolling(50)).
 # Rows before this position lack fully-warmed indicators and must be
 # discarded before training.  Update this when adding longer windows.
-_FEATURE_WARMUP_ROWS = 50
+FEATURE_WARMUP_ROWS = 50
 
 
 def compute_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -98,11 +98,11 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
         features["volume_zscore_20"] = 0.0
 
     # --- Warm-up removal ---
-    # Explicitly discard the first _FEATURE_WARMUP_ROWS rows where rolling
+    # Explicitly discard the first FEATURE_WARMUP_ROWS rows where rolling
     # indicators are not yet fully defined.  This replaces the old implicit
     # ffill-then-dropna strategy that silently depended on sma_50 being the
     # widest window.
-    features = features.iloc[_FEATURE_WARMUP_ROWS:]
+    features = features.iloc[FEATURE_WARMUP_ROWS:]
 
     # Safety net: drop any remaining NaN rows that slipped through
     # (e.g. from division-by-zero in edge-case data).

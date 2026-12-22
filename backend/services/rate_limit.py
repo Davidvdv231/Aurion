@@ -182,40 +182,33 @@ class RateLimiter:
 
         return bool(allowed)
 
-    def enforce_predict_limit(self, request: FastAPIRequest, engine: EngineType) -> None:
+    def _enforce(self, request: FastAPIRequest, bucket: str, limit: int, what: str) -> None:
         window_seconds = self._settings.rate_limit_window_seconds
-        # Canonical limit applies to BOTH "stat" and "ml" engine buckets (per-engine keys).
-        # The legacy ``rate_limit_max_requests_stat`` env var is accepted for backward
-        # compatibility; ``rate_limit_max_requests_predict`` is preferred.
-        limit = self._settings.rate_limit_max_requests_predict
-
         if limit <= 0:
             return
-
-        client_key = f"{engine}:{self._client_identifier(request)}"
-        if self._redis_allow_request(key=client_key, window_seconds=window_seconds, limit=limit):
+        if self._redis_allow_request(
+            key=f"{bucket}:{self._client_identifier(request)}",
+            window_seconds=window_seconds,
+            limit=limit,
+        ):
             return
-
         raise ServiceError(
             status_code=429,
             code="rate_limited",
-            message=f"Too many requests. Max {limit} requests per {window_seconds}s for engine={engine}.",
+            message=f"Too many {what}. Max {limit} per {window_seconds}s.",
             retryable=True,
         )
+
+    def enforce_predict_limit(self, request: FastAPIRequest, engine: EngineType) -> None:
+        # The limit applies to each engine on its own. The legacy
+        # ``rate_limit_max_requests_stat`` variable still sets it when the newer name is absent.
+        limit = self._settings.rate_limit_max_requests_predict
+        self._enforce(request, engine, limit, f"requests for engine={engine}")
 
     def enforce_search_limit(self, request: FastAPIRequest) -> None:
-        window_seconds = self._settings.rate_limit_window_seconds
         limit = self._settings.rate_limit_max_requests_search
-        if limit <= 0:
-            return
+        self._enforce(request, "search", limit, "search requests")
 
-        client_key = f"search:{self._client_identifier(request)}"
-        if self._redis_allow_request(key=client_key, window_seconds=window_seconds, limit=limit):
-            return
-
-        raise ServiceError(
-            status_code=429,
-            code="rate_limited",
-            message=f"Too many search requests. Max {limit} per {window_seconds}s.",
-            retryable=True,
-        )
+    def enforce_quotes_limit(self, request: FastAPIRequest) -> None:
+        limit = self._settings.rate_limit_max_requests_quotes
+        self._enforce(request, "quotes", limit, "quote requests")

@@ -103,6 +103,7 @@ class Settings:
     rate_limit_max_requests_stat: int  # legacy name; applies to BOTH stat and ml predict buckets
     rate_limit_max_requests_predict: int  # canonical name (defaults to legacy value)
     rate_limit_max_requests_search: int
+    rate_limit_max_requests_quotes: int
     rate_limit_fail_open: bool
     redis_url: str
     redis_prefix: str
@@ -137,7 +138,7 @@ def get_settings() -> Settings:
     return Settings(
         app_env=app_env,
         app_title="Aurion - Market Intelligence API",
-        version="0.5.0",
+        version="0.6.0",
         cors_allow_origins=cors_origins,
         top_cache_ttl_seconds=_int_env("TOP_CACHE_TTL_SECONDS", 15 * 60, minimum=30),
         history_cache_ttl_seconds=_int_env("HISTORY_CACHE_TTL_SECONDS", 5 * 60, minimum=30),
@@ -156,6 +157,7 @@ def get_settings() -> Settings:
             minimum=0,
         ),
         rate_limit_max_requests_search=_int_env("RATE_LIMIT_MAX_REQUESTS_SEARCH", 60, minimum=0),
+        rate_limit_max_requests_quotes=_int_env("RATE_LIMIT_MAX_REQUESTS_QUOTES", 30, minimum=0),
         rate_limit_fail_open=_bool_env(
             "RATE_LIMIT_FAIL_OPEN",
             default=app_env.lower() not in {"prod", "production"},

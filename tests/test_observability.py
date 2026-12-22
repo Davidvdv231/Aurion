@@ -116,7 +116,7 @@ def test_unhandled_exception_response_includes_request_id(monkeypatch) -> None:
     def boom(**_):
         raise RuntimeError("kaboom")
 
-    monkeypatch.setattr("backend.services.prediction.fetch_close_prices", boom)
+    monkeypatch.setattr("backend.services.context.fetch_close_prices", boom)
 
     app = create_app()
     with TestClient(app, raise_server_exceptions=False) as crash_client:
@@ -160,7 +160,7 @@ def test_health_ready_returns_503_when_executor_is_unresponsive(
     async def always_timeout(*_args, **_kwargs):
         raise asyncio.TimeoutError()
 
-    monkeypatch.setattr(client.app.state.blocking_runner, "run", always_timeout)
+    monkeypatch.setattr(client.app.state.compute_runner, "run", always_timeout)
 
     response = client.get("/api/health/ready")
 

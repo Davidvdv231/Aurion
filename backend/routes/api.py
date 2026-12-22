@@ -20,15 +20,20 @@ from backend.models import (
     HealthResponse,
     PredictRequest,
     PredictResponse,
+    QuotesResponse,
+    RangeHistoryResponse,
     TickerItem,
     TickerSearchResponse,
     TopAssetsResponse,
+    normalize_symbol,
 )
 from backend.runtime import BlockingTaskRunner
 from backend.services.cache import CacheBackend
+from backend.services.context import ServiceContext
 from backend.services.discovery import resolve_top_assets
 from backend.services.metrics import PredictionMetrics
 from backend.services.prediction import build_prediction_response
+from backend.services.quotes import build_quotes, build_range_history, parse_assets
 from backend.services.rate_limit import RateLimiter
 from backend.ticker_catalog import AssetType, search_tickers
 
@@ -69,8 +74,22 @@ def _metrics(request: FastAPIRequest) -> PredictionMetrics:
     return request.app.state.metrics
 
 
-def _blocking_runner(request: FastAPIRequest) -> BlockingTaskRunner:
-    return request.app.state.blocking_runner
+def _compute_runner(request: FastAPIRequest) -> BlockingTaskRunner:
+    return request.app.state.compute_runner
+
+
+def _provider_runner(request: FastAPIRequest) -> BlockingTaskRunner:
+    return request.app.state.provider_runner
+
+
+def _context(request: FastAPIRequest) -> ServiceContext:
+    return ServiceContext(
+        settings=_settings(request),
+        cache_backend=_cache_backend(request),
+        provider_runner=_provider_runner(request),
+        compute_runner=_compute_runner(request),
+        single_flight=request.app.state.single_flight,
+    )
 
 
 async def _predict_impl(request: FastAPIRequest, payload: PredictRequest) -> PredictResponse:
@@ -79,17 +98,15 @@ async def _predict_impl(request: FastAPIRequest, payload: PredictRequest) -> Pre
     )
     response = await build_prediction_response(
         payload,
-        settings=_settings(request),
-        cache_backend=_cache_backend(request),
+        context=_context(request),
         metrics=_metrics(request),
-        blocking_runner=_blocking_runner(request),
         request_id=getattr(request.state, "request_id", None),
     )
     # Store latest evaluation for the validation-summary endpoint
     request.app.state.latest_evaluation = {
         "symbol": response.symbol,
         "engine_used": response.engine_used,
-        "evaluation": response.evaluation.model_dump() if response.evaluation else None,
+        "evaluation": response.evaluation.model_dump(),
         "generated_at": response.generated_at,
     }
     return response
@@ -145,7 +162,7 @@ async def health_ready(request: FastAPIRequest) -> JSONResponse:
     # Submit a trivial callable with a tight timeout. If the pool is wedged or
     # the per-loop semaphore is mis-bound, the timeout fires and readiness fails.
     try:
-        runner = _blocking_runner(request)
+        runner = _compute_runner(request)
         await runner.run(lambda: True, timeout_seconds=2.0)
         checks["executor"] = "available"
     except asyncio.TimeoutError:
@@ -214,7 +231,7 @@ async def top_assets(
 ) -> TopAssetsResponse:
     await run_in_threadpool(_rate_limiter(request).enforce_search_limit, request=request)
     try:
-        items, source = await _blocking_runner(request).run(
+        items, source = await _provider_runner(request).run(
             partial(
                 resolve_top_assets,
                 limit=limit,
@@ -247,7 +264,7 @@ async def predict_get(
         ..., min_length=1, max_length=20, description="Ticker symbol, e.g. AAPL or BTC"
     ),
     horizon: int = Query(30, ge=7, le=45, description="Days to forecast"),
-    engine: EngineType = Query("ml", description="Prediction engine"),
+    engine: EngineType = Query("stat", description="Prediction engine"),
     asset_type: AssetType = Query("stock", description="stock or crypto"),
     display_currency: str = Query("USD", description="Currency for displayed prices"),
 ) -> PredictResponse:
@@ -268,6 +285,45 @@ async def predict_get(
 @router.post("/api/predict", response_model=PredictResponse)
 async def predict_post(request: FastAPIRequest, payload: PredictRequest) -> PredictResponse:
     return await _predict_impl(request, payload)
+
+
+def _query_error(name: str, value: str, problem: ValueError) -> RequestValidationError:
+    return RequestValidationError(
+        [{"type": "value_error", "loc": ("query", name), "msg": str(problem), "input": value}]
+    )
+
+
+@router.get("/api/quotes", response_model=QuotesResponse)
+async def quotes(
+    request: FastAPIRequest,
+    symbols: str = Query(
+        ..., min_length=1, max_length=400, description="E.g. stock:AAPL,crypto:BTC-USD; at most 12"
+    ),
+    horizon: int = Query(30, ge=7, le=45, description="Days ahead for the range"),
+) -> QuotesResponse:
+    """Last price, recent change, range and its record for several assets."""
+    try:
+        assets = parse_assets(symbols)
+    except ValueError as exc:
+        raise _query_error("symbols", symbols, exc) from exc
+    await run_in_threadpool(_rate_limiter(request).enforce_quotes_limit, request=request)
+    return await build_quotes(assets, horizon, _context(request))
+
+
+@router.get("/api/range-history", response_model=RangeHistoryResponse)
+async def range_history(
+    request: FastAPIRequest,
+    symbol: str = Query(..., min_length=1, max_length=20, description="E.g. AAPL or BTC"),
+    asset_type: AssetType = Query("stock", description="stock or crypto"),
+    horizon: int = Query(30, ge=7, le=45, description="Days ahead"),
+) -> RangeHistoryResponse:
+    """Every past test of the range on one asset."""
+    try:
+        ticker = normalize_symbol(symbol)
+    except ValueError as exc:
+        raise _query_error("symbol", symbol, exc) from exc
+    await run_in_threadpool(_rate_limiter(request).enforce_quotes_limit, request=request)
+    return await build_range_history(ticker, asset_type, horizon, _context(request))
 
 
 @router.get("/api/validation-summary")
