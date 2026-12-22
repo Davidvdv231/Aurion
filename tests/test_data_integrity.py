@@ -7,12 +7,11 @@ import pytest
 from backend.config import get_settings
 from backend.ml.features import compute_features
 from backend.services.cache import CacheBackend
-from backend.services.market_data import (
-    HISTORY_CACHE_VERSION,
-    fetch_close_prices,
-    resolve_top_assets,
-)
+from backend.services.discovery import resolve_top_assets
+from backend.services.market_data import HISTORY_CACHE_VERSION, fetch_close_prices
 from backend.services.yahoo import DailyBars
+
+RECENT_DAY = pd.Timestamp.now(tz="UTC").normalize().tz_localize(None) - pd.offsets.BDay(2)
 
 
 @pytest.mark.parametrize("kind, rsi", [("rising", 100), ("falling", 0), ("flat", 50)])
@@ -34,7 +33,7 @@ def test_indicators_keep_monotonic_and_flat_market_history(kind, rsi):
 def test_invalid_source_prices_are_removed_before_forecasting(monkeypatch):
     close = np.linspace(10, 20, 100)
     close[:4] = [np.nan, np.inf, -1, 0]
-    frame = pd.DataFrame({"Close": close}, index=pd.bdate_range("2026-01-01", periods=100))
+    frame = pd.DataFrame({"Close": close}, index=pd.bdate_range(end=RECENT_DAY, periods=100))
     monkeypatch.setattr(
         "backend.services.market_data.fetch_daily_bars", lambda *_, **__: DailyBars(frame=frame)
     )
@@ -53,7 +52,7 @@ def test_corrupt_cached_history_is_refetched(monkeypatch):
         300,
     )
     frame = pd.DataFrame(
-        {"Close": np.linspace(10, 20, 100)}, index=pd.bdate_range("2026-01-01", periods=100)
+        {"Close": np.linspace(10, 20, 100)}, index=pd.bdate_range(end=RECENT_DAY, periods=100)
     )
     monkeypatch.setattr(
         "backend.services.market_data.fetch_daily_bars", lambda *_, **__: DailyBars(frame=frame)
@@ -68,7 +67,7 @@ def test_top_assets_cache_serves_larger_limits_without_refetch(monkeypatch):
         calls.append(kwargs)
         return ["AAPL"]
 
-    monkeypatch.setattr("backend.services.market_data._fetch_yahoo_trending", trending)
+    monkeypatch.setattr("backend.services.discovery._fetch_yahoo_trending", trending)
     cache = CacheBackend(get_settings())
     first, _ = resolve_top_assets(5, "stock", cache, get_settings())
     second, source = resolve_top_assets(25, "stock", cache, get_settings())

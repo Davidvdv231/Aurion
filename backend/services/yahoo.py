@@ -12,13 +12,21 @@ from datetime import date
 
 import pandas as pd
 import yfinance as yf
-from yfinance.exceptions import YFTickerMissingError
+from yfinance.exceptions import YFPricesMissingError
 
 logger = logging.getLogger("stock_predictor.yahoo")
 
 
+# How Yahoo words "this symbol does not exist". Any other complaint is Yahoo's own trouble.
+UNKNOWN_SYMBOL_ANSWERS = ("No data found", "Data doesn't exist")
+
+
 class SymbolMismatchError(RuntimeError):
     """Yahoo answered for a different symbol than the one requested."""
+
+
+class ProviderAnswerError(RuntimeError):
+    """Yahoo answered with an error that says nothing about the symbol."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +60,26 @@ def _text(value: object) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
 
 
+def _is_unknown_symbol(error: YFPricesMissingError) -> bool:
+    details = str(error.debug_info)
+    if "Yahoo error" not in details and "Yahoo status_code" not in details:
+        # A normal answer without any prices in it.
+        return True
+    return any(answer in details for answer in UNKNOWN_SYMBOL_ANSWERS)
+
+
+def _ticker_without_timezone_lookup(symbol: str) -> yf.Ticker:
+    """A ticker that skips yfinance's separate timezone request.
+
+    That request reports a network failure as "possibly delisted", which would send Aurion looking
+    for another company with the same code. The zone only shifts the requested date range by hours;
+    the bars themselves are dated with the exchange timezone from Yahoo's answer.
+    """
+    ticker = yf.Ticker(symbol)
+    ticker._tz = "UTC"
+    return ticker
+
+
 def fetch_daily_bars(
     symbol: str,
     *,
@@ -61,7 +89,7 @@ def fetch_daily_bars(
     timeout: float,
 ) -> DailyBars:
     """Daily bars for one symbol. Empty when Yahoo has none; raises when Yahoo cannot answer."""
-    ticker = yf.Ticker(symbol)
+    ticker = _ticker_without_timezone_lookup(symbol)
     try:
         frame = ticker.history(
             start=start,
@@ -73,8 +101,10 @@ def fetch_daily_bars(
             timeout=timeout,
             raise_errors=True,
         )
-    except YFTickerMissingError:
-        return DailyBars()
+    except YFPricesMissingError as exc:
+        if _is_unknown_symbol(exc):
+            return DailyBars()
+        raise ProviderAnswerError(str(exc)) from exc
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         return DailyBars()
 

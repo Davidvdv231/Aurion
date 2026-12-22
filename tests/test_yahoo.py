@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from yfinance.exceptions import YFRateLimitError
 
-from backend.services.yahoo import SymbolMismatchError, fetch_daily_bars
+from backend.services.yahoo import ProviderAnswerError, SymbolMismatchError, fetch_daily_bars
 
 PRICES = {"AAPL": 340.0, "KO": 92.0, "XOM": 155.0, "SHEL.L": 3620.0}
 
@@ -66,7 +66,6 @@ def yahoo_http() -> Iterator[None]:
     with (
         patch("yfinance.data.YfData.get", respond),
         patch("yfinance.data.YfData.cache_get", respond),
-        patch("yfinance.base.TickerBase._get_ticker_tz", lambda *_, **__: "America/New_York"),
     ):
         yield
 
@@ -106,4 +105,22 @@ def test_answer_for_another_symbol_is_refused(yahoo_http: None) -> None:
 def test_provider_failure_is_not_mistaken_for_an_unknown_symbol() -> None:
     with patch("yfinance.Ticker.history", side_effect=YFRateLimitError()):
         with pytest.raises(YFRateLimitError):
+            fetch_daily_bars("AAPL", period="5d", timeout=5)
+
+
+def test_network_failure_is_not_reported_as_an_unknown_symbol() -> None:
+    # Regression: yfinance hid this behind "possibly delisted" in a separate timezone request.
+    failure = patch("yfinance.data.YfData.get", side_effect=ConnectionError("reset"))
+    with failure as get, patch("yfinance.data.YfData.cache_get") as timezone_lookup:
+        with pytest.raises(ConnectionError):
+            fetch_daily_bars("T", period="5d", timeout=5)
+    assert get.call_count == 1
+    timezone_lookup.assert_not_called()
+
+
+def test_yahoo_error_that_is_not_about_the_symbol_is_raised() -> None:
+    error = {"code": "Internal Server Error", "description": "Something went wrong"}
+    answer = FakeResponse({"chart": {"result": None, "error": error}})
+    with patch("yfinance.data.YfData.get", return_value=answer):
+        with pytest.raises(ProviderAnswerError):
             fetch_daily_bars("AAPL", period="5d", timeout=5)

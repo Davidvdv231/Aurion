@@ -9,18 +9,19 @@ import pytest
 from backend.config import Settings
 from backend.errors import ServiceError
 from backend.services.cache import CacheBackend, InMemoryTTLCache
-from backend.services.market_data import (
-    HISTORY_CACHE_VERSION,
-    PROVIDER_PROBE_SYMBOL,
-    _check_ohlcv_integrity,
-    _check_staleness,
+from backend.services.discovery import (
     _fetch_coingecko_top,
     _fetch_yahoo_trending,
+    resolve_top_assets,
+)
+from backend.services.market_data import (
+    HISTORY_CACHE_VERSION,
+    _check_ohlcv_integrity,
     candidate_symbols,
     fetch_close_prices,
     infer_currency,
-    resolve_top_assets,
 )
+from backend.services.market_series import is_stale
 from backend.services.yahoo import DailyBars
 
 
@@ -76,11 +77,7 @@ def test_infer_currency_uses_market_suffix() -> None:
 def test_fetch_close_prices_preserves_cached_quality_metadata() -> None:
     settings = _settings()
     cache = CacheBackend(settings)
-    close = pd.Series(
-        [100.0, 101.0, 102.0],
-        index=pd.to_datetime(["2026-03-24", "2026-03-25", "2026-03-26"]),
-        dtype=float,
-    )
+    values = [100.0, 101.0, 102.0]
     cache.set_json(
         f"history:v{HISTORY_CACHE_VERSION}:stock:AAPL",
         {
@@ -89,21 +86,11 @@ def test_fetch_close_prices_preserves_cached_quality_metadata() -> None:
             "currency": "USD",
             "data_quality": "degraded",
             "data_warnings": ["Gap detected in source data."],
-            "points": [
-                {"date": idx.date().isoformat(), "close": float(value)}
-                for idx, value in close.items()
+            "dates": [
+                day.date().isoformat()
+                for day in pd.bdate_range(end=_last_finished_day(), periods=3)
             ],
-            "ohlcv": [
-                {
-                    "date": idx.date().isoformat(),
-                    "open": float(value - 1),
-                    "high": float(value + 1),
-                    "low": float(value - 2),
-                    "close": float(value),
-                    "volume": 1000.0,
-                }
-                for idx, value in close.items()
-            ],
+            "columns": {name: values for name in ("Open", "High", "Low", "Close", "Volume")},
         },
         settings.history_cache_ttl_seconds,
     )
@@ -122,59 +109,15 @@ def test_fetch_close_prices_preserves_cached_quality_metadata() -> None:
     assert list(result.ohlcv.columns) == ["Open", "High", "Low", "Close", "Volume"]
 
 
-def _download_returning_empty_except_probe(probe_frame: pd.DataFrame, calls: list[str]):
-    def fake_download(ticker, *args, **kwargs):
-        calls.append(ticker)
-        return DailyBars(frame=probe_frame) if ticker == PROVIDER_PROBE_SYMBOL else DailyBars()
-
-    return fake_download
-
-
-def test_fetch_close_prices_reports_not_found_when_provider_is_reachable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    settings = _settings()
+def test_unknown_symbol_is_not_found_and_remembered(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
-    probe_frame = pd.DataFrame({"Close": [500.0]}, index=pd.to_datetime(["2026-10-16"]))
-    monkeypatch.setattr(
-        "backend.services.market_data.fetch_daily_bars",
-        _download_returning_empty_except_probe(probe_frame, calls),
-    )
-
-    with pytest.raises(ServiceError) as exc_info:
-        fetch_close_prices(
-            symbol="ZZZZQ",
-            asset_type="stock",
-            cache_backend=CacheBackend(settings),
-            settings=settings,
-        )
-
-    assert exc_info.value.status_code == 404
-    assert exc_info.value.code == "not_found"
-    assert calls[-1] == PROVIDER_PROBE_SYMBOL
-
-
-def test_fetch_close_prices_reports_provider_unavailable_when_yahoo_is_unreachable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    settings = _settings()
-    calls: list[str] = []
-    monkeypatch.setattr(
-        "backend.services.market_data.fetch_daily_bars",
-        _download_returning_empty_except_probe(pd.DataFrame(), calls),
-    )
-
-    with pytest.raises(ServiceError) as exc_info:
-        fetch_close_prices(
-            symbol="AAPL",
-            asset_type="stock",
-            cache_backend=CacheBackend(settings),
-            settings=settings,
-        )
-
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.code == "provider_unavailable"
-    assert exc_info.value.retryable is True
+    monkeypatch.setattr("backend.services.market_data.fetch_daily_bars", _fake_download({}, calls))
+    cache = CacheBackend(_settings())
+    for _ in range(2):
+        with pytest.raises(ServiceError) as exc_info:
+            _fetch("ZZZZQ", cache=cache)
+        assert (exc_info.value.status_code, exc_info.value.code) == (404, "not_found")
+    assert len(calls) == len(candidate_symbols("ZZZZQ", "stock"))
 
 
 def test_in_memory_ttl_cache_evicts_oldest_entries() -> None:
@@ -320,62 +263,63 @@ def test_fetch_close_prices_falls_back_to_a_market_suffix(monkeypatch: pytest.Mo
     assert calls == ["ZZZQ", "ZZZQ.AS", "ZZZQ.BR", "ZZZQ.PA", "ZZZQ.DE"]
 
 
-def test_fetch_close_prices_skips_candidates_that_fail_or_return_junk(
+def test_failed_lookup_never_falls_through_to_another_company(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Regression: when Yahoo failed once on "T" (AT&T), Aurion served T.TO (Telus) and cached it.
     calls: list[str] = []
     monkeypatch.setattr(
         "backend.services.market_data.fetch_daily_bars",
         _fake_download(
-            {
-                "ZZZQ": RuntimeError("connection reset"),
-                "ZZZQ.AS": pd.DataFrame(),
-                "ZZZQ.BR": pd.DataFrame({"Open": [1.0]}),
-                "ZZZQ.PA": _yf_frame("ZZZQ.PA", _rising()),
-            },
-            calls,
+            {"T": ConnectionError("reset"), "T.TO": _yf_frame("T.TO", _rising())}, calls
         ),
     )
+    with pytest.raises(ServiceError) as exc_info:
+        _fetch("T")
+    assert (exc_info.value.status_code, exc_info.value.code) == (502, "provider_unavailable")
+    assert exc_info.value.retryable is True
+    assert calls == ["T"]
 
-    result = _fetch("ZZZQ")
 
-    assert result.resolved_symbol == "ZZZQ.PA"
-    assert result.currency == "EUR"
+def test_new_listing_is_not_replaced_by_another_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
+    frames = {"NEWCO": _yf_frame("NEWCO", _rising(40)), "NEWCO.L": _yf_frame("NEWCO.L", _rising())}
+    monkeypatch.setattr("backend.services.market_data.fetch_daily_bars", _fake_download(frames, []))
+    with pytest.raises(ServiceError) as exc_info:
+        _fetch("NEWCO")
+    assert exc_info.value.code == "insufficient_history"
+    assert "NEWCO)" in exc_info.value.message
 
 
-def test_fetch_close_prices_reports_provider_unavailable_when_every_download_raises(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_class_shares_can_be_typed_with_a_dot(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
+    frame = _yf_frame("BRK-B", _rising())
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", _fake_download({"BRK-B": frame}, calls)
+    )
+    assert _fetch("BRK.B").resolved_symbol == "BRK-B"
+    assert calls == ["BRK-B"]
 
-    def always_raise(ticker, *args, **kwargs):
-        calls.append(ticker)
-        raise RuntimeError("connection reset")
 
-    monkeypatch.setattr("backend.services.market_data.fetch_daily_bars", always_raise)
+def test_spellings_of_one_coin_share_a_download(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    frame = _yf_frame("BTC-USD", _rising())
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", _fake_download({"BTC-USD": frame}, calls)
+    )
+    cache = CacheBackend(_settings())
+    for spelling in ("BTC", "XBT", "BTC-USD", "BTCUSD", "BTCUSDT"):
+        assert _fetch(spelling, "crypto", cache).resolved_symbol == "BTC-USD"
+    assert calls == ["BTC-USD"]
 
+
+def test_delisted_share_gets_no_forecast_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    old = _yf_frame("AAPL", _rising(), end=_today() - pd.Timedelta(days=300))
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", _fake_download({"AAPL": old}, [])
+    )
     with pytest.raises(ServiceError) as exc_info:
         _fetch("AAPL")
-
-    assert exc_info.value.code == "provider_unavailable"
-    # A raised download already proves the outage; no extra probe request is needed.
-    assert PROVIDER_PROBE_SYMBOL not in calls
-
-
-def test_fetch_close_prices_reports_provider_unavailable_when_the_probe_raises(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr(
-        "backend.services.market_data.fetch_daily_bars",
-        _fake_download({PROVIDER_PROBE_SYMBOL: RuntimeError("dns failure")}, calls),
-    )
-
-    with pytest.raises(ServiceError) as exc_info:
-        _fetch("ZZZQ")
-
-    assert exc_info.value.code == "provider_unavailable"
-    assert calls[-1] == PROVIDER_PROBE_SYMBOL
+    assert exc_info.value.code == "no_recent_prices"
 
 
 def test_fetch_close_prices_rejects_a_series_that_is_too_short(
@@ -395,11 +339,12 @@ def test_fetch_close_prices_rejects_a_series_that_is_too_short(
     assert "AAPL" in exc_info.value.message
 
 
+@pytest.mark.parametrize(("missing", "quality"), [(6, "patched"), (8, "degraded")])
 def test_fetch_close_prices_drops_missing_days_and_flags_the_gap(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, missing: int, quality: str
 ) -> None:
     closes = _rising()
-    for index in range(50, 58):
+    for index in range(50, 50 + missing):
         closes[index] = float("nan")
     frame = _yf_frame("AAPL", closes, multiindex=False)
     frame.iloc[10, frame.columns.get_loc("Open")] = float("nan")
@@ -411,8 +356,8 @@ def test_fetch_close_prices_drops_missing_days_and_flags_the_gap(
 
     result = _fetch("AAPL")
 
-    assert len(result.close) == 112
-    assert result.data_quality == "patched"
+    assert len(result.close) == 120 - missing
+    assert result.data_quality == quality
     assert any("gap" in warning for warning in result.data_warnings)
     assert result.ohlcv is not None
     assert not result.ohlcv.isna().any().any()
@@ -453,9 +398,9 @@ def test_fetch_close_prices_flags_a_stale_series(monkeypatch: pytest.MonkeyPatch
 def test_staleness_threshold_is_shorter_for_crypto() -> None:
     four_days_ago = pd.Series([1.0], index=[_today() - pd.Timedelta(days=4)], dtype=float)
 
-    assert _check_staleness(four_days_ago, "crypto") is True
-    assert _check_staleness(four_days_ago, "stock") is False
-    assert _check_staleness(pd.Series([], dtype=float), "stock") is True
+    assert is_stale(four_days_ago, "crypto") is True
+    assert is_stale(four_days_ago, "stock") is False
+    assert is_stale(pd.Series([], dtype=float), "stock") is True
 
 
 def test_integrity_check_forward_fills_nans_and_grades_by_ratio() -> None:
@@ -597,7 +542,7 @@ def test_top_stocks_merge_live_trending_with_the_catalog(monkeypatch: pytest.Mon
         requested_regions.append(region)
         return ["NVDA", "ZZZQ"] if region == "US" else ["NVDA"]
 
-    monkeypatch.setattr("backend.services.market_data._fetch_yahoo_trending", fake_trending)
+    monkeypatch.setattr("backend.services.discovery._fetch_yahoo_trending", fake_trending)
     settings = _settings()
     cache = CacheBackend(settings)
 
@@ -628,7 +573,7 @@ def test_top_stocks_fall_back_to_the_catalog_when_trending_is_down(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "backend.services.market_data._fetch_yahoo_trending", lambda region="US", count=20: []
+        "backend.services.discovery._fetch_yahoo_trending", lambda region="US", count=20: []
     )
     settings = _settings()
 
@@ -660,7 +605,7 @@ def test_top_crypto_uses_live_metadata_for_coins_outside_the_catalog(
             "asset_type": "crypto",
         },
     ]
-    monkeypatch.setattr("backend.services.market_data._fetch_coingecko_top", lambda count=20: live)
+    monkeypatch.setattr("backend.services.discovery._fetch_coingecko_top", lambda count=20: live)
     settings = _settings()
 
     items, source = resolve_top_assets(3, "crypto", CacheBackend(settings), settings)
@@ -679,7 +624,7 @@ def test_top_assets_refetch_when_the_cache_holds_too_few(monkeypatch: pytest.Mon
         calls.append(count)
         return []
 
-    monkeypatch.setattr("backend.services.market_data._fetch_coingecko_top", fake_coingecko)
+    monkeypatch.setattr("backend.services.discovery._fetch_coingecko_top", fake_coingecko)
     settings = _settings()
     cache = CacheBackend(settings)
     cache.set_json(
@@ -728,7 +673,7 @@ def test_yahoo_trending_parser_keeps_only_valid_symbols(monkeypatch: pytest.Monk
             ]
         }
     }
-    monkeypatch.setattr("backend.services.market_data.urlopen", _fake_urlopen(payload))
+    monkeypatch.setattr("backend.services.discovery.urlopen", _fake_urlopen(payload))
 
     assert _fetch_yahoo_trending("US") == ["NVDA"]
 
@@ -747,7 +692,7 @@ def test_yahoo_trending_parser_keeps_only_valid_symbols(monkeypatch: pytest.Monk
 def test_yahoo_trending_parser_returns_nothing_for_bad_responses(
     monkeypatch: pytest.MonkeyPatch, payload: object
 ) -> None:
-    monkeypatch.setattr("backend.services.market_data.urlopen", _fake_urlopen(payload))
+    monkeypatch.setattr("backend.services.discovery.urlopen", _fake_urlopen(payload))
 
     assert _fetch_yahoo_trending("US") == []
 
@@ -759,7 +704,7 @@ def test_coingecko_parser_builds_usd_pairs(monkeypatch: pytest.MonkeyPatch) -> N
         {"symbol": "", "name": "Nameless"},
         "junk",
     ]
-    monkeypatch.setattr("backend.services.market_data.urlopen", _fake_urlopen(payload))
+    monkeypatch.setattr("backend.services.discovery.urlopen", _fake_urlopen(payload))
 
     items = _fetch_coingecko_top(count=4)
 
@@ -774,6 +719,6 @@ def test_coingecko_parser_builds_usd_pairs(monkeypatch: pytest.MonkeyPatch) -> N
 def test_coingecko_parser_returns_nothing_for_bad_responses(
     monkeypatch: pytest.MonkeyPatch, payload: object
 ) -> None:
-    monkeypatch.setattr("backend.services.market_data.urlopen", _fake_urlopen(payload))
+    monkeypatch.setattr("backend.services.discovery.urlopen", _fake_urlopen(payload))
 
     assert _fetch_coingecko_top() == []

@@ -26,7 +26,7 @@ from backend.models import (
 )
 from backend.runtime import BlockingTaskRunner
 from backend.services.cache import CacheBackend
-from backend.services.market_data import resolve_top_assets
+from backend.services.discovery import resolve_top_assets
 from backend.services.metrics import PredictionMetrics
 from backend.services.prediction import build_prediction_response
 from backend.services.rate_limit import RateLimiter
