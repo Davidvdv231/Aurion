@@ -45,7 +45,8 @@ The backend, the web client and the mobile client share one `/api/predict` respo
 ## Conventions
 
 - Python dependencies are locked with hashes. Edit `backend/requirements.txt` or `requirements-dev.txt`, then run `make lock`; never edit the `.lock` files by hand. CI fails if the lockfiles are stale.
-- Tests never touch the network. Patch `backend.services.market_data.yf.download` as `tests/test_market_data.py` does, and keep the suite passing offline.
+- Tests never touch the network. Patch `backend.services.market_data.fetch_daily_bars` as `tests/test_market_data.py` does, and keep the suite passing offline.
+- Read Yahoo only through `backend/services/yahoo.py`. `yf.download` keeps results in module-level state, so concurrent requests can receive each other's prices.
 - New settings: read them in `backend/config.py`, document them in `.env.example`, and add the name to `APP_ENV_VARS` in `tests/conftest.py` so every test starts from a clean environment. `backend/config.py` also loads a repo-root `.env` if one exists.
 - The service worker in `frontend/sw.js` fetches network-first and refreshes its cache on every fetch, so ordinary frontend changes need no cache bump. Bump `CACHE_VERSION` only when you remove or rename a file in `ASSETS`, so offline caches drop the old copy.
 - The frontend is plain JavaScript with no build step or `package.json`. Don't add a bundler or framework unless asked.

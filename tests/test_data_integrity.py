@@ -7,7 +7,12 @@ import pytest
 from backend.config import get_settings
 from backend.ml.features import compute_features
 from backend.services.cache import CacheBackend
-from backend.services.market_data import fetch_close_prices, resolve_top_assets
+from backend.services.market_data import (
+    HISTORY_CACHE_VERSION,
+    fetch_close_prices,
+    resolve_top_assets,
+)
+from backend.services.yahoo import DailyBars
 
 
 @pytest.mark.parametrize("kind, rsi", [("rising", 100), ("falling", 0), ("flat", 50)])
@@ -30,7 +35,9 @@ def test_invalid_source_prices_are_removed_before_forecasting(monkeypatch):
     close = np.linspace(10, 20, 100)
     close[:4] = [np.nan, np.inf, -1, 0]
     frame = pd.DataFrame({"Close": close}, index=pd.bdate_range("2026-01-01", periods=100))
-    monkeypatch.setattr("backend.services.market_data.yf.download", lambda *_, **__: frame)
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", lambda *_, **__: DailyBars(frame=frame)
+    )
     result = fetch_close_prices("AAPL", "stock", CacheBackend(get_settings()), get_settings())
     assert len(result.close) == 96
     assert np.isfinite(result.close).all() and (result.close > 0).all()
@@ -41,14 +48,16 @@ def test_invalid_source_prices_are_removed_before_forecasting(monkeypatch):
 def test_corrupt_cached_history_is_refetched(monkeypatch):
     cache = CacheBackend(get_settings())
     cache.set_json(
-        "history:stock:AAPL",
+        f"history:v{HISTORY_CACHE_VERSION}:stock:AAPL",
         {"resolved_symbol": "AAPL", "currency": "USD", "points": [{"date": "bad", "close": 10}]},
         300,
     )
     frame = pd.DataFrame(
         {"Close": np.linspace(10, 20, 100)}, index=pd.bdate_range("2026-01-01", periods=100)
     )
-    monkeypatch.setattr("backend.services.market_data.yf.download", lambda *_, **__: frame)
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", lambda *_, **__: DailyBars(frame=frame)
+    )
     assert fetch_close_prices("AAPL", "stock", cache, get_settings()).source == "yfinance"
 
 
@@ -88,9 +97,9 @@ def test_market_provider_stops_candidate_search_after_timeout(monkeypatch):
     def download(*args, **kwargs):
         calls.append(kwargs)
         clock[0] = 20.0
-        return pd.DataFrame()
+        return DailyBars()
 
-    monkeypatch.setattr("backend.services.market_data.yf.download", download)
+    monkeypatch.setattr("backend.services.market_data.fetch_daily_bars", download)
     with pytest.raises(ServiceError) as error:
         fetch_close_prices("UNKNOWN", "stock", CacheBackend(get_settings()), get_settings())
     assert error.value.status_code == 504

@@ -388,8 +388,10 @@ def test_prediction_service_falls_back_when_ml_task_times_out(monkeypatch) -> No
         lambda *_, **__: {"mape": 3.5, "directional_accuracy": 0.52, "validation_windows": 5},
     )
 
+    # Wide margins: the timeout also covers the instant fakes above, which can take tens of
+    # milliseconds to be scheduled on a busy machine.
     def slow_train_and_predict(**_):
-        time.sleep(0.08)
+        time.sleep(1.2)
         return (
             _forecast_result(),
             BacktestMetrics(
@@ -405,7 +407,7 @@ def test_prediction_service_falls_back_when_ml_task_times_out(monkeypatch) -> No
 
     response = _run_prediction(
         PredictRequest(symbol="AAPL", horizon=30, engine="ml", asset_type="stock"),
-        settings=replace(_settings(), blocking_task_timeout_seconds=0.05),
+        settings=replace(_settings(), blocking_task_timeout_seconds=0.8),
     )
 
     assert response.engine_used == "stat_fallback"

@@ -10,6 +10,7 @@ from backend.config import Settings
 from backend.errors import ServiceError
 from backend.services.cache import CacheBackend, InMemoryTTLCache
 from backend.services.market_data import (
+    HISTORY_CACHE_VERSION,
     PROVIDER_PROBE_SYMBOL,
     _check_ohlcv_integrity,
     _check_staleness,
@@ -20,6 +21,7 @@ from backend.services.market_data import (
     infer_currency,
     resolve_top_assets,
 )
+from backend.services.yahoo import DailyBars
 
 
 def _settings() -> Settings:
@@ -80,7 +82,7 @@ def test_fetch_close_prices_preserves_cached_quality_metadata() -> None:
         dtype=float,
     )
     cache.set_json(
-        "history:stock:AAPL",
+        f"history:v{HISTORY_CACHE_VERSION}:stock:AAPL",
         {
             "provider": "yfinance",
             "resolved_symbol": "AAPL",
@@ -123,7 +125,7 @@ def test_fetch_close_prices_preserves_cached_quality_metadata() -> None:
 def _download_returning_empty_except_probe(probe_frame: pd.DataFrame, calls: list[str]):
     def fake_download(ticker, *args, **kwargs):
         calls.append(ticker)
-        return probe_frame if ticker == PROVIDER_PROBE_SYMBOL else pd.DataFrame()
+        return DailyBars(frame=probe_frame) if ticker == PROVIDER_PROBE_SYMBOL else DailyBars()
 
     return fake_download
 
@@ -135,7 +137,7 @@ def test_fetch_close_prices_reports_not_found_when_provider_is_reachable(
     calls: list[str] = []
     probe_frame = pd.DataFrame({"Close": [500.0]}, index=pd.to_datetime(["2026-10-16"]))
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download",
+        "backend.services.market_data.fetch_daily_bars",
         _download_returning_empty_except_probe(probe_frame, calls),
     )
 
@@ -158,7 +160,7 @@ def test_fetch_close_prices_reports_provider_unavailable_when_yahoo_is_unreachab
     settings = _settings()
     calls: list[str] = []
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download",
+        "backend.services.market_data.fetch_daily_bars",
         _download_returning_empty_except_probe(pd.DataFrame(), calls),
     )
 
@@ -202,8 +204,16 @@ def test_in_memory_ttl_cache_discards_expired_entries_before_live_eviction() -> 
 # ---------------------------------------------------------------------------
 
 
+USUAL_QUOTES = {".AS": "EUR", ".PA": "EUR", ".DE": "EUR"}
+
+
 def _today() -> pd.Timestamp:
     return pd.Timestamp.now(tz="UTC").normalize().tz_localize(None)
+
+
+def _last_finished_day() -> pd.Timestamp:
+    """The newest weekday whose session is over at any hour the suite runs."""
+    return _today() - pd.tseries.offsets.BDay(2)
 
 
 def _yf_frame(
@@ -213,8 +223,10 @@ def _yf_frame(
     end: pd.Timestamp | None = None,
     multiindex: bool = True,
 ) -> pd.DataFrame:
-    """A daily frame shaped like yf.download output (MultiIndex columns since yfinance 0.2.48)."""
-    index = pd.bdate_range(end=end if end is not None else _today(), periods=len(closes))
+    """A daily frame shaped like Yahoo's history, optionally with a column level per ticker."""
+    index = pd.bdate_range(
+        end=end if end is not None else _last_finished_day(), periods=len(closes)
+    )
     frame = pd.DataFrame(
         {
             "Close": closes,
@@ -237,15 +249,19 @@ def _rising(rows: int = 120) -> list[float]:
     return [100.0 + index * 0.5 for index in range(rows)]
 
 
-def _fake_download(responses: dict[str, object], calls: list[str]):
-    """Return each ticker's canned response; an exception instance is raised instead."""
+def _fake_download(
+    responses: dict[str, object], calls: list[str], *, quote_currency: str | None = None
+):
+    """Return each ticker's canned bars; an exception instance is raised instead."""
 
     def fake_download(ticker, *args, **kwargs):
         calls.append(ticker)
         response = responses.get(ticker, pd.DataFrame())
         if isinstance(response, Exception):
             raise response
-        return response
+        return DailyBars(
+            frame=response, quote_currency=quote_currency or USUAL_QUOTES.get(ticker[-3:], "USD")
+        )
 
     return fake_download
 
@@ -267,7 +283,7 @@ def test_fetch_close_prices_parses_a_download_and_serves_the_cached_copy(
     calls: list[str] = []
     frame = _yf_frame("AAPL", _rising(), multiindex=multiindex)
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download", _fake_download({"AAPL": frame}, calls)
+        "backend.services.market_data.fetch_daily_bars", _fake_download({"AAPL": frame}, calls)
     )
     cache = CacheBackend(_settings())
 
@@ -293,7 +309,7 @@ def test_fetch_close_prices_parses_a_download_and_serves_the_cached_copy(
 def test_fetch_close_prices_falls_back_to_a_market_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download",
+        "backend.services.market_data.fetch_daily_bars",
         _fake_download({"ZZZQ.DE": _yf_frame("ZZZQ.DE", _rising())}, calls),
     )
 
@@ -309,11 +325,11 @@ def test_fetch_close_prices_skips_candidates_that_fail_or_return_junk(
 ) -> None:
     calls: list[str] = []
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download",
+        "backend.services.market_data.fetch_daily_bars",
         _fake_download(
             {
                 "ZZZQ": RuntimeError("connection reset"),
-                "ZZZQ.AS": None,
+                "ZZZQ.AS": pd.DataFrame(),
                 "ZZZQ.BR": pd.DataFrame({"Open": [1.0]}),
                 "ZZZQ.PA": _yf_frame("ZZZQ.PA", _rising()),
             },
@@ -336,7 +352,7 @@ def test_fetch_close_prices_reports_provider_unavailable_when_every_download_rai
         calls.append(ticker)
         raise RuntimeError("connection reset")
 
-    monkeypatch.setattr("backend.services.market_data.yf.download", always_raise)
+    monkeypatch.setattr("backend.services.market_data.fetch_daily_bars", always_raise)
 
     with pytest.raises(ServiceError) as exc_info:
         _fetch("AAPL")
@@ -351,7 +367,7 @@ def test_fetch_close_prices_reports_provider_unavailable_when_the_probe_raises(
 ) -> None:
     calls: list[str] = []
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download",
+        "backend.services.market_data.fetch_daily_bars",
         _fake_download({PROVIDER_PROBE_SYMBOL: RuntimeError("dns failure")}, calls),
     )
 
@@ -367,7 +383,7 @@ def test_fetch_close_prices_rejects_a_series_that_is_too_short(
 ) -> None:
     calls: list[str] = []
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download",
+        "backend.services.market_data.fetch_daily_bars",
         _fake_download({"AAPL": _yf_frame("AAPL", _rising(30))}, calls),
     )
 
@@ -390,7 +406,7 @@ def test_fetch_close_prices_drops_missing_days_and_flags_the_gap(
     frame.iloc[11, frame.columns.get_loc("Volume")] = float("nan")
     calls: list[str] = []
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download", _fake_download({"AAPL": frame}, calls)
+        "backend.services.market_data.fetch_daily_bars", _fake_download({"AAPL": frame}, calls)
     )
 
     result = _fetch("AAPL")
@@ -411,7 +427,7 @@ def test_fetch_close_prices_marks_an_extreme_move_as_degraded(
     closes[90:] = [value * 1.6 for value in closes[90:]]
     calls: list[str] = []
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download",
+        "backend.services.market_data.fetch_daily_bars",
         _fake_download({"AAPL": _yf_frame("AAPL", closes)}, calls),
     )
 
@@ -425,7 +441,7 @@ def test_fetch_close_prices_flags_a_stale_series(monkeypatch: pytest.MonkeyPatch
     calls: list[str] = []
     old_frame = _yf_frame("AAPL", _rising(), end=_today() - pd.Timedelta(days=20))
     monkeypatch.setattr(
-        "backend.services.market_data.yf.download", _fake_download({"AAPL": old_frame}, calls)
+        "backend.services.market_data.fetch_daily_bars", _fake_download({"AAPL": old_frame}, calls)
     )
 
     result = _fetch("AAPL")
@@ -458,6 +474,85 @@ def test_integrity_check_forward_fills_nans_and_grades_by_ratio() -> None:
     assert degraded_quality == "degraded"
     assert "High NaN ratio" in degraded_warnings[0]
     assert not degraded.isna().any()
+
+
+# ---------------------------------------------------------------------------
+# Price units and unfinished sessions
+# ---------------------------------------------------------------------------
+
+
+def test_london_prices_quoted_in_pence_are_served_in_pounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regression: Shell at 3,620 pence was shown as 3,620 pounds.
+    frame = _yf_frame("SHEL.L", [3600.0 + index for index in range(120)], multiindex=False)
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars",
+        _fake_download({"SHEL.L": frame}, [], quote_currency="GBp"),
+    )
+    cache = CacheBackend(_settings())
+
+    fresh, cached = _fetch("SHEL.L", cache=cache), _fetch("SHEL.L", cache=cache)
+
+    for series in (fresh, cached):
+        assert series.close.iloc[-1] == pytest.approx(37.19)
+        assert series.ohlcv is not None
+        assert series.ohlcv["High"].iloc[-1] == pytest.approx(37.20)
+        assert series.ohlcv["Volume"].iloc[-1] == 1_000_000.0
+        assert (series.currency, series.quoted_as) == ("GBP", "GBp")
+        assert series.data_warnings == []
+
+
+def test_dollar_fund_in_london_is_not_mistaken_for_pence(monkeypatch: pytest.MonkeyPatch) -> None:
+    frame = _yf_frame("CSPX.L", _rising(), multiindex=False)
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars",
+        _fake_download({"CSPX.L": frame}, [], quote_currency="USD"),
+    )
+    result = _fetch("CSPX.L")
+    assert result.currency == "USD"
+    assert result.close.iloc[-1] == pytest.approx(159.5)
+
+
+def test_provider_currency_wins_over_the_dollar_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Regression: Toyota's yen price was labelled as dollars.
+    frame = _yf_frame("7203.T", _rising(), multiindex=False)
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars",
+        _fake_download({"7203.T": frame}, [], quote_currency="JPY"),
+    )
+    assert _fetch("7203.T").currency == "JPY"
+
+
+def test_assumed_price_unit_is_disclosed(monkeypatch: pytest.MonkeyPatch) -> None:
+    frame = _yf_frame("SHEL.L", _rising(), multiindex=False)
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", lambda *_, **__: DailyBars(frame=frame)
+    )
+    result = _fetch("SHEL.L")
+    assert result.currency == "GBP"
+    assert any("did not state the price unit" in warning for warning in result.data_warnings)
+
+
+def test_price_without_a_known_currency_is_not_served(monkeypatch: pytest.MonkeyPatch) -> None:
+    frame = _yf_frame("7203.T", _rising(), multiindex=False)
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", lambda *_, **__: DailyBars(frame=frame)
+    )
+    with pytest.raises(ServiceError) as exc_info:
+        _fetch("7203.T")
+    assert exc_info.value.code == "provider_unavailable"
+
+
+def test_running_session_is_not_reported_as_a_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    frame = _yf_frame("AAPL", _rising(), multiindex=False)
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", _fake_download({"AAPL": frame}, [])
+    )
+    monkeypatch.setattr("backend.services.market_data.is_bar_complete", lambda *_: False)
+    result = _fetch("AAPL")
+    assert len(result.close) == 119
+    assert result.close.index[-1] == frame.index[-2]
 
 
 # ---------------------------------------------------------------------------

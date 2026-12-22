@@ -13,11 +13,18 @@ from urllib.request import urlopen
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 
 from backend.config import Settings
 from backend.errors import ServiceError
 from backend.services.cache import CacheBackend
+from backend.services.quote_units import (
+    QuoteUnit,
+    infer_quote_unit,
+    parse_quote_unit,
+    to_currency_units,
+)
+from backend.services.trading_calendar import exchange_for, is_bar_complete
+from backend.services.yahoo import DailyBars, fetch_daily_bars
 from backend.ticker_catalog import (
     CRYPTO_EXACT_ALIASES,
     STOCK_EXACT_ALIASES,
@@ -29,19 +36,8 @@ from backend.ticker_catalog import (
 logger = logging.getLogger("stock_predictor.market_data")
 
 MARKET_SUFFIXES = (".AS", ".BR", ".PA", ".DE", ".L", ".MI", ".MC", ".SW", ".TO", ".V")
-SUFFIX_CURRENCY_MAP = {
-    ".AS": "EUR",
-    ".BR": "EUR",
-    ".PA": "EUR",
-    ".DE": "EUR",
-    ".MI": "EUR",
-    ".MC": "EUR",
-    ".L": "GBP",
-    ".SW": "CHF",
-    ".TO": "CAD",
-    ".V": "CAD",
-}
-
+# Bump when the meaning of cached prices changes, so an upgrade never reads the old kind.
+HISTORY_CACHE_VERSION = 2
 DataQuality = Literal["clean", "patched", "degraded"]
 
 PROVIDER_PROBE_SYMBOL = "SPY"
@@ -51,9 +47,13 @@ PROVIDER_PROBE_SYMBOL = "SPY"
 class MarketSeries:
     close: pd.Series
     resolved_symbol: str
+    # ISO 4217. Prices are in whole units of it, whatever unit the exchange quotes in.
     currency: str
     source: str
     ohlcv: pd.DataFrame | None = None
+    # The exchange's own price label: "GBp" for a London share quoted in pence.
+    quoted_as: str | None = None
+    name: str | None = None
     data_quality: DataQuality = "clean"
     data_warnings: list[str] = field(default_factory=list)
     stale: bool = False
@@ -151,18 +151,39 @@ def candidate_symbols(symbol: str, asset_type: AssetType) -> list[str]:
     return list(dict.fromkeys(candidates))
 
 
-def infer_currency(symbol: str, asset_type: AssetType) -> str:
-    normalized = symbol.upper()
-    if asset_type == "crypto":
-        return "USD"
+def infer_currency(symbol: str, asset_type: AssetType) -> str | None:
+    """The currency a symbol usually trades in, or None when Aurion does not know the venue."""
+    unit = infer_quote_unit(symbol, asset_type)
+    return unit.currency if unit else None
 
-    for suffix, currency in SUFFIX_CURRENCY_MAP.items():
-        if normalized.endswith(suffix):
-            return currency
 
-    # Yahoo marks non-US venues with a suffix, so a bare symbol is a US listing priced in
-    # dollars, even for a European company (ASML on NASDAQ, not ASML.AS).
-    return "USD"
+def _resolve_quote_unit(
+    symbol: str, asset_type: AssetType, provider_label: str | None
+) -> tuple[QuoteUnit | None, str | None]:
+    """The unit prices arrive in, and a warning when the provider did not confirm it."""
+    if provider_label:
+        return parse_quote_unit(provider_label), None
+    inferred = infer_quote_unit(symbol, asset_type)
+    if inferred is None:
+        return None, None
+    if inferred.currency == "USD":
+        return inferred, None
+    return inferred, (
+        f"The provider did not state the price unit; assumed {inferred.quoted_as}, "
+        "the usual unit on this exchange."
+    )
+
+
+def _drop_unfinished_session(
+    frame: pd.DataFrame, symbol: str, asset_type: AssetType
+) -> pd.DataFrame:
+    """Leave out today's bar while the market is open: its "close" is only the latest price."""
+    if frame.empty:
+        return frame
+    last_day = pd.Timestamp(frame.index[-1]).date()
+    if is_bar_complete(last_day, asset_type, exchange_for(symbol, asset_type)):
+        return frame
+    return frame.iloc[:-1]
 
 
 def _serialize_close_series(close: pd.Series) -> list[dict[str, Any]]:
@@ -245,21 +266,14 @@ def _deserialize_ohlcv_frame(points: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def _provider_reachable() -> bool:
-    # yf.download swallows network errors and returns an empty frame, so an empty result
-    # alone cannot distinguish an unknown ticker from an unreachable provider.
+    # An unknown ticker and an unreachable provider can both come back empty, so ask for a symbol
+    # that certainly exists before telling someone their ticker does not.
     try:
-        frame = yf.download(
-            PROVIDER_PROBE_SYMBOL,
-            period="5d",
-            interval="1d",
-            auto_adjust=True,
-            progress=False,
-            timeout=6,
-        )
+        bars = fetch_daily_bars(PROVIDER_PROBE_SYMBOL, period="5d", timeout=6)
     except Exception as exc:
-        logger.warning("yfinance reachability probe failed: %s", exc)
+        logger.warning("Yahoo reachability probe failed: %s", exc)
         return False
-    return isinstance(frame, pd.DataFrame) and not frame.empty
+    return not bars.frame.empty
 
 
 def fetch_close_prices(
@@ -268,7 +282,7 @@ def fetch_close_prices(
     cache_backend: CacheBackend,
     settings: Settings,
 ) -> MarketSeries:
-    cache_key = f"history:{asset_type}:{symbol}"
+    cache_key = f"history:v{HISTORY_CACHE_VERSION}:{asset_type}:{symbol}"
     cached_payload = cache_backend.get_json(cache_key)
     if isinstance(cached_payload, dict):
         points = cached_payload.get("points")
@@ -316,6 +330,8 @@ def fetch_close_prices(
                     else "clean",
                     data_warnings=warnings,
                     stale=stale,
+                    quoted_as=cached_payload.get("quoted_as"),
+                    name=cached_payload.get("name"),
                 )
             except (KeyError, TypeError, ValueError, OverflowError):
                 logger.warning("Ignoring malformed history cache for %s", symbol)
@@ -337,26 +353,26 @@ def fetch_close_prices(
                 retryable=True,
             )
         try:
-            frame = yf.download(
+            bars: DailyBars = fetch_daily_bars(
                 candidate,
                 start=start.date(),
                 end=(end + timedelta(days=1)).date(),
-                interval="1d",
-                auto_adjust=True,
-                progress=False,
                 timeout=min(12.0, remaining),
             )
         except Exception as exc:
             provider_error = exc
-            logger.warning("yfinance download failed for candidate=%s: %s", candidate, exc)
+            logger.warning("Yahoo history failed for candidate=%s: %s", candidate, exc)
             continue
 
-        if not isinstance(frame, pd.DataFrame):
-            logger.warning("yfinance returned invalid payload type for candidate=%s", candidate)
+        if bars.frame.empty or "Close" not in bars.frame:
             continue
-
-        if frame.empty or "Close" not in frame:
+        unit, unit_warning = _resolve_quote_unit(candidate, asset_type, bars.quote_currency)
+        if unit is None:
+            # Showing a price in a guessed currency is worse than showing none.
+            provider_error = ValueError(f"No currency reported for {candidate}")
+            logger.warning("Yahoo did not state a currency for candidate=%s", candidate)
             continue
+        frame = to_currency_units(_drop_unfinished_session(bars.frame, candidate, asset_type), unit)
 
         ohlcv = _coerce_ohlcv_frame(frame)
         if ohlcv is None:
@@ -385,6 +401,8 @@ def fetch_close_prices(
         for name in ("Open", "High", "Low"):
             ohlcv[name] = pd.to_numeric(ohlcv[name], errors="coerce").fillna(close).astype(float)
         ohlcv["Volume"] = pd.to_numeric(ohlcv["Volume"], errors="coerce").fillna(0.0).astype(float)
+        if unit_warning:
+            data_warnings.append(unit_warning)
         stale = _check_staleness(close, asset_type)
         if stale:
             data_warnings.append("Data may be stale (last point >3 trading days old).")
@@ -395,11 +413,12 @@ def fetch_close_prices(
             insufficient_history_matches.append(candidate)
             continue
 
-        currency = infer_currency(candidate, asset_type=asset_type)
         serialized = {
             "provider": "yfinance",
             "resolved_symbol": candidate,
-            "currency": currency,
+            "currency": unit.currency,
+            "quoted_as": unit.quoted_as,
+            "name": bars.name,
             "data_quality": data_quality,
             "data_warnings": data_warnings,
             "points": _serialize_close_series(close),
@@ -412,11 +431,13 @@ def fetch_close_prices(
             close=close,
             ohlcv=ohlcv,
             resolved_symbol=candidate,
-            currency=currency,
+            currency=unit.currency,
             source="yfinance",
             data_quality=data_quality,
             data_warnings=data_warnings,
             stale=stale,
+            quoted_as=unit.quoted_as,
+            name=bars.name,
         )
 
     if insufficient_history_matches:
