@@ -4,7 +4,7 @@ The volatility of one day, sigma, blends how much the price moved lately with ho
 moves. For stocks a recent fall widens it, because falls are followed by larger moves there. The
 range after n days is sigma * sqrt(n) times a multiplier, in log prices.
 
-The constants were fitted on 40 assets from 2015 to 2021 and frozen before they were scored on 2022
+The constants were fitted on 39 assets from 2015 to 2021 and frozen before they were scored on 2022
 to 2026. See research/2026-12-range-study before changing one.
 """
 

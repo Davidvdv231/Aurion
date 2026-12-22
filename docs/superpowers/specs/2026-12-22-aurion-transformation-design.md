@@ -9,8 +9,8 @@ things that decide this design:
 
 1. **Prices could be wrong.** Concurrent requests received each other's prices, London shares were shown 100 times too
    high, and a failed lookup could return another company. Fixed first, in the commits before this document.
-2. **The midpoint had no skill.** On 2,831 forecasts from 2022 to 2026 (48 assets), the look-alike model missed by 1.2%
-   more than holding the last price flat. Its direction calls were right 50 to 52% of the time.
+2. **The midpoint had no skill.** On 2,831 past days from 2022 to 2026 (48 assets, three forecasts each), the look-alike model
+   missed by 2.1% more than holding the last price flat. It pointed the right way about half of the time.
 3. **The range can be made better and simpler.** A volatility range fitted on data before 2022 scored 3.6% better than
    the app's default engines on data it had never seen, takes 4 ms instead of 1.2 s, and held on 79.7% of days against a
    design target of 80%.
@@ -45,9 +45,9 @@ The backtest scores the range from **every** past day with enough history (about
 windows. Five windows put an error of 12 points on the published hold rate. The response also states how many of those
 windows fit side by side, because neighbouring ones overlap.
 
-An `ml` request still passes the quality gate and falls back to `stat` with an explicit code. The study showed that this
-gate picks the better engine 51% of the time, so it protects against bad cases and cannot find good ones. That is why
-`ml` is no longer the default.
+An `ml` request still passes the quality gate and falls back to `stat` with an explicit code. The study showed that
+passing it says little: where it let similar periods through they missed by 3.8% more than the last price, and where it
+refused by 1.8% more. That is why `ml` is no longer the default.
 
 ### Verdict on the range
 
@@ -159,7 +159,7 @@ their date. Details: `mobile/README.md`.
 
 - Past prices only. No news, earnings dates or fundamentals.
 - The asset list in the study was chosen in 2026, so it leans to survivors.
-- When the next month is much wilder than the last two years, the range held on 66% of days, not 80%.
+- When the next 30 trading days were more than a quarter wilder than the last 60, the range held on 66% of days, not 80%.
 
 ## Not doing
 
