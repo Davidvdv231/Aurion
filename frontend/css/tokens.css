@@ -1,0 +1,44 @@
+/* Generated from design/tokens.json by scripts/build_tokens.py. Do not edit. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#e6ebe8, #191417);
+  --plate: light-dark(#d5ddd9, #2a2226);
+  --ink: light-dark(#121b17, #ede4e8);
+  --ink2: light-dark(#3f4c46, #c0b3b9);
+  --ink3: light-dark(#526058, #ad9fa7);
+  --rule: light-dark(#aebab4, #51454b);
+  --miss: light-dark(#a8123e, #ee6a88);
+  --mark: light-dark(#15608f, #5ba4d6);
+  --font-estimate: "Averia Serif Libre", Georgia, serif;
+  --font-measured: "Overpass", "Segoe UI", system-ui, sans-serif;
+  --text-fine: 0.875rem/1.429;
+  --text-small: 0.9375rem/1.467;
+  --text-body: 1rem/1.5;
+  --text-lead: 1.125rem/1.444;
+  --text-title: 1.5rem/1.25;
+  --text-figure: 2.125rem/1.118;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 80px;
+  --radius: 3px;
+  --target: 44px;
+  --time-press: 90ms;
+  --time-quick: 140ms;
+  --time-settle: 240ms;
+  --time-develop: 700ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-both: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
