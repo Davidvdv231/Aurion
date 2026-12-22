@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -16,7 +17,6 @@ PYTHON_EXE = os.environ.get("PYTHON", sys.executable)
 # Optional override for environments whose pre-installed Chromium doesn't match
 # the pinned Playwright release (e.g. Claude Code cloud sessions).
 CHROMIUM_EXECUTABLE = os.environ.get("AURION_CHROMIUM_EXECUTABLE") or None
-BASE_URL = "http://127.0.0.1:8765"
 
 SUCCESS_PREDICTION = {
     "symbol": "AAPL",
@@ -123,8 +123,17 @@ TOP_ASSETS = {
 }
 
 
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
 @pytest.fixture(scope="session")
 def live_server() -> str:
+    # A free port per session lets parts of this suite run side by side.
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
     env["REDIS_URL"] = ""
     env["APP_ENV"] = "development"
@@ -139,7 +148,7 @@ def live_server() -> str:
             "--host",
             "127.0.0.1",
             "--port",
-            "8765",
+            str(port),
         ],
         cwd=ROOT,
         env=env,
@@ -155,14 +164,14 @@ def live_server() -> str:
         deadline = time.time() + 60
         while time.time() < deadline:
             try:
-                with urlopen(f"{BASE_URL}/api/health", timeout=2):
+                with urlopen(f"{base_url}/api/health", timeout=2):
                     break
             except Exception:
                 time.sleep(0.5)
         else:
             raise RuntimeError("live test server did not start")
 
-        yield BASE_URL
+        yield base_url
     finally:
         process.terminate()
         try:
@@ -171,7 +180,8 @@ def live_server() -> str:
             process.kill()
 
 
-@pytest.fixture
+# One browser for the session; every test still gets its own isolated context.
+@pytest.fixture(scope="session")
 def browser() -> object:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=CHROMIUM_EXECUTABLE)
