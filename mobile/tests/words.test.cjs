@@ -57,6 +57,17 @@ test('every kind of record reads the same as in the web app', async () => {
   }
 });
 
+test('saved rows are announced in the same words, and only when there are any', async () => {
+  const words = await web;
+  const [first, second] = ['2026-12-01T09:00:00Z', '2026-12-03T09:00:00Z'];
+  assert.equal(mobile.savedRowsNote([], 5), null);
+  assert.match(mobile.savedRowsNote([second, first], 2), /^These rows were saved on 1 December 2026 at /);
+  assert.match(mobile.savedRowsNote([second], 2), /^Some of these rows were saved on 3 December 2026 at /);
+  for (const [old, shown] of [[[], 5], [[second, first], 2], [[second], 2]]) {
+    assert.equal(mobile.savedRowsNote(old, shown), words.savedRowsNote(old, shown));
+  }
+});
+
 test('the record is about the day in the headline, not about all days together', () => {
   const { title, held, detail } = mobile.record({ ...TESTED, range_held: 0.7529, range_held_last_day: 0.6351 });
   assert.equal(title, 'In tests, the price ended inside 64 times in 100');

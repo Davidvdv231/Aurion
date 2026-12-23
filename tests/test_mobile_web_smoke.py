@@ -328,6 +328,15 @@ PULLS = """() => {
     return visit(root[key].stateNode.current).filter((props) => "refreshing" in props);
 }"""
 
+# Moves the clock of the page ahead, and leaves its timers alone.
+LATER = "(ms) => { const now = Date.now; Date.now = () => now() + ms; }"
+
+# What a browser reports when its reader goes to another tab ("hidden") or comes back ("visible").
+SHOWN = """(state) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+}"""
+
 
 def overflow(page: Page) -> int:
     return page.evaluate(
@@ -677,9 +686,93 @@ def test_scrolling_does_not_ask_again_while_the_server_refuses(
     page = open_app("/watchlist", saved=watched(*(f"S{index:02}" for index in range(60))))
     failure = page.get_by_test_id("failure")
     expect(failure).to_contain_text("You can ask again in")
-    scroll_to_row(page, "S40")
+    scroll_to_row(page, "S30")
     page.wait_for_timeout(400)
     assert len(api.quoted) == 1
+
+    # Once the server has had its minute, scrolling is reason enough again.
+    api.is_limited = False
+    page.evaluate(LATER, 61_000)
+    expect(scroll_to_row(page, "S50")).to_contain_text("$101 to $117")
+    expect(failure).to_have_count(0)
+
+
+def test_one_failed_request_does_not_stop_a_watchlist(open_app: OpenApp, api: FakeApi) -> None:
+    # Regression: after any failure the rows further down stayed grey, with the reason far above.
+    page = open_app("/watchlist", saved=watched(*(f"S{index:02}" for index in range(60))))
+    expect(page.get_by_test_id("row-S00")).to_contain_text("$101 to $117")
+    api.is_down = True
+    row = scroll_to_row(page, "S14")
+    expect(row).to_contain_text("no price yet")
+    api.is_down = False
+    expect(scroll_to_row(page, "S40")).to_contain_text("$101 to $117")
+    expect(page.get_by_test_id("failure")).to_have_count(0)
+
+
+def test_a_price_from_the_markets_survives_a_failed_refresh(
+    open_app: OpenApp, api: FakeApi
+) -> None:
+    # Regression: the watchlist only knew the rows it had asked for itself.
+    page = open_app("/watchlist")
+    page.get_by_role("tab", name="Markets").click()
+    page.get_by_role("button", name="Add Example Industries to your watchlist").click()
+    page.get_by_role("tab", name="Watchlist").click()
+    row = page.get_by_test_id("watchlist").get_by_test_id("row-XMPL")
+    expect(row).to_contain_text("$101 to $117")
+    api.is_down = True
+    page.evaluate(f"() => {{ ({PULLS})().at(-1).onRefresh(); }}")
+    expect(page.get_by_test_id("watchlist").get_by_test_id("failure")).to_be_visible()
+    expect(row).to_contain_text("$101 to $117")
+
+
+def test_only_old_rows_are_called_saved(open_app: OpenApp, api: FakeApi) -> None:
+    symbols = [f"S{index:02}" for index in range(30)]
+    quote = fixture("quotes")["quotes"][0]
+    copies = [
+        {
+            "quote": {**quote, "symbol": s, "requested_symbol": s},
+            "madeAt": "2026-12-01T09:00:00Z",
+        }
+        for s in symbols
+    ]
+    saved = f"localStorage.setItem('aurion-rows-v1', {json.dumps(json.dumps(copies))});"
+    page = open_app("/watchlist", saved=saved + watched(*symbols))
+    page.wait_for_load_state("networkidle")
+    assert api.quoted == [[f"stock:{s}" for s in symbols[:12]]]
+    api.is_down = True
+    page.evaluate(f"() => {{ ({PULLS})().at(-1).onRefresh(); }}")
+    failure = page.get_by_test_id("failure")
+    expect(failure).to_contain_text("Aurion cannot be reached")
+    expect(failure).not_to_contain_text("saved on")
+
+    scroll_to_row(page, "S14")
+    page.wait_for_timeout(400)
+    expect(failure).to_contain_text("Some of these rows were saved on 1 December 2026")
+
+
+def test_coming_back_after_a_while_replaces_the_request_that_ran(
+    open_app: OpenApp, api: FakeApi
+) -> None:
+    # A phone drops the connections of an app in the background, and the old request never ends well.
+    api.held = []
+    page = open_app("/watchlist", saved=watched("S00", "S01"))
+    expect(page.get_by_test_id("row-S00")).to_be_visible()
+    page.wait_for_timeout(300)
+    assert len(api.held) == 1
+    page.evaluate(SHOWN, "hidden")
+    page.evaluate(SHOWN, "visible")
+    page.wait_for_timeout(300)
+    assert len(api.held) == 1, "a glance at another app changes nothing"
+
+    page.evaluate(SHOWN, "hidden")
+    page.evaluate(LATER, 60_000)
+    page.evaluate(SHOWN, "visible")
+    page.wait_for_timeout(300)
+    assert len(api.held) == 2
+    api.held.pop(0)
+    api.release()
+    expect(page.get_by_test_id("row-S00")).to_contain_text("$101 to $117")
+    expect(page.get_by_test_id("failure")).to_have_count(0)
 
 
 def test_a_numbered_coin_goes_by_its_own_code_everywhere(open_app: OpenApp, api: FakeApi) -> None:

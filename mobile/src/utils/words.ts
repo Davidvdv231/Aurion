@@ -12,7 +12,7 @@ import type {
   QuoteRange,
   RangeVerdict,
 } from "@/api/types";
-import { change, count, currencyName, day, days, estimate, estimates, outOf100, percent, price, sentence, shortDay } from "@/utils/format";
+import { change, count, currencyName, day, days, estimate, estimates, moment, outOf100, percent, price, sentence, shortDay } from "@/utils/format";
 
 /** Fewer separate tests than this cannot tell a sound range from a bad one. */
 const FEW_TESTS = 5;
@@ -325,4 +325,10 @@ interface Named {
 export function assetName({ name, symbol, asset_type: assetType }: Named): string {
   if (!name) return symbol;
   return assetType === "crypto" ? name.replace(/ USD$/, "") : name;
+}
+
+/** Which of the `shown` rows are saved ones, for when these were made: `old` holds a time for each. Null when there are none. */
+export function savedRowsNote(old: readonly string[], shown: number): string | null {
+  if (old.length === 0) return null;
+  return `${old.length < shown ? "Some of these rows" : "These rows"} were saved on ${moment([...old].sort()[0])}.`;
 }

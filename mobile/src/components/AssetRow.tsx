@@ -17,6 +17,7 @@ import { shownName, shownSymbol } from "@/utils/symbols";
 import { assetName, conditionWords, distance, rangeEnds, shortRecord } from "@/utils/words";
 
 const MINI = { width: 124, height: 72 };
+const NO_PRICE = "no price yet";
 
 interface AssetRowProps {
   row: Row;
@@ -43,7 +44,7 @@ export const AssetRow = memo(function AssetRow({ row, isStacked, onOpen, onRetry
       >
         <View style={styles.identity}>
           <Copy size="lead" strong numberOfLines={isStacked ? undefined : 1}>{name}</Copy>
-          <Identity asset={asset} result={result} />
+          <Identity row={row} />
         </View>
         {result?.quote && <Forecast quote={result.quote} isStacked={isStacked} />}
         {!result && <GhostForecast />}
@@ -56,9 +57,9 @@ export const AssetRow = memo(function AssetRow({ row, isStacked, onOpen, onRetry
   );
 });
 
-function Identity({ asset, result }: { asset: Asset; result?: RowResult }) {
+function Identity({ row: { asset, result, isLate } }: { row: Row }) {
   if (result?.failure) return <Copy size="small" tone="ink2">{failureTitle(asset, result.failure)}</Copy>;
-  if (!result?.quote) return <Copy size="small" tone="ink2">{shownSymbol(asset.symbol)}</Copy>;
+  if (!result?.quote) return <Copy size="small" tone="ink2">{`${shownSymbol(asset.symbol)}${isLate ? `, ${NO_PRICE}` : ""}`}</Copy>;
   const { symbol, last_close: close, currency, as_of: asOf, stale } = result.quote;
   return (
     <Copy size="small" tone="ink2" tabular>
@@ -123,9 +124,10 @@ function failureTitle(asset: Asset, { code, message, retryable }: NonNullable<Ro
 }
 
 /** Everything the row shows, for a screen reader: a label takes the place of the text inside it. */
-function rowLabel(name: string, { asset, result }: Row): string {
+function rowLabel(name: string, { asset, result, isLate }: Row): string {
   if (result?.failure) return `${name}. ${failureTitle(asset, result.failure)}`;
-  return result?.quote ? quoteLabel(name, result.quote) : name;
+  if (!result?.quote) return isLate ? `${name}, ${NO_PRICE}` : name;
+  return quoteLabel(name, result.quote);
 }
 
 function quoteLabel(name: string, quote: Quote): string {

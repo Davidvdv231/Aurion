@@ -19,7 +19,6 @@ import { useSearch } from "@/hooks/useSearch";
 import { useSeen } from "@/hooks/useSeen";
 import { useSuggestions } from "@/hooks/useSuggestions";
 import { makeStyles } from "@/theme/theme";
-import { moment } from "@/utils/format";
 import { resolveText, type Asset } from "@/utils/matching";
 import { assetKey, shownName } from "@/utils/symbols";
 
@@ -68,7 +67,7 @@ function Suggested({ onOpen }: { onOpen: (asset: Asset) => void }) {
   const { gutter, isLargeText } = useLayout();
   const [assetType, setAssetType] = useState<AssetType>("stock");
   const suggestions = useSuggestions(assetType);
-  const { rows, error, savedAt, refresh, retryRow } = useRows(suggestions.assets ?? NO_ASSETS);
+  const { rows, error, savedNote, refresh, retryRow } = useRows(suggestions.assets ?? NO_ASSETS);
 
   const failure = suggestions.error ?? error;
   const retry = useCallback(() => (suggestions.error ? suggestions.retry() : refresh()), [suggestions, refresh]);
@@ -87,10 +86,10 @@ function Suggested({ onOpen }: { onOpen: (asset: Asset) => void }) {
         {assetType === "crypto" && <Copy size="small" tone="ink2">{LEFT_OUT}</Copy>}
       </View>
       {failure && (
-        <FailureNote error={failure} onRetry={retry} instead={savedAt ? `These rows were saved on ${moment(savedAt)}.` : undefined} />
+        <FailureNote error={failure} onRetry={retry} instead={savedNote ?? undefined} />
       )}
     </View>
-  ), [styles, onOpen, assetType, failure, retry, savedAt]);
+  ), [styles, onOpen, assetType, failure, retry, savedNote]);
 
   return (
     <FlatList

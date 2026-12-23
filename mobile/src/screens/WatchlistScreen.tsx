@@ -13,7 +13,6 @@ import { usePull } from "@/hooks/usePull";
 import { useRows, type Row } from "@/hooks/useRows";
 import { makeStyles } from "@/theme/theme";
 import { blocksInView, inBlocks } from "@/utils/blocks";
-import { moment } from "@/utils/format";
 import type { Asset } from "@/utils/matching";
 import { assetKey } from "@/utils/symbols";
 
@@ -38,7 +37,7 @@ export function WatchlistScreen() {
   }, []);
   const assets = useMemo(() => items.map(({ assetType, symbol, name }) => ({ assetType, symbol, name })), [items]);
   const wanted = useMemo(() => inBlocks(assets, seen), [assets, seen]);
-  const { rows, error, savedAt, retry, refresh, retryRow } = useRows(assets, wanted);
+  const { rows, error, savedNote, retry, refresh, retryRow } = useRows(assets, wanted);
   const pull = usePull(refresh);
 
   const renderRow = useCallback(({ item }: { item: Row }) => (
@@ -63,7 +62,7 @@ export function WatchlistScreen() {
             <Heading level={1}>Your watchlist</Heading>
             {isReady && <Copy tone="ink2">{items.length === 0 ? EMPTY : FILLED}</Copy>}
             {error && (
-              <FailureNote error={error} onRetry={retry} instead={savedAt ? `These rows were saved on ${moment(savedAt)}.` : undefined} />
+              <FailureNote error={error} onRetry={retry} instead={savedNote ?? undefined} />
             )}
           </View>
         )}
