@@ -79,6 +79,15 @@ For 24 different symbols with the default engine the two versions cannot be told
 
 The response grew from 17 kB to 40 kB (12.6 kB compressed). About 24 kB of it is price history.
 
+Two situations that the reviews of this version turned up. Version 0.5 had no market rows, so "first" is an earlier state of this version:
+
+| Situation | First | Now |
+| --- | --- | --- |
+| New forecast while another client asks for 12 unknown shares every two seconds, four times in a minute | 10.6 to 14.7 s | 0.5 to 0.8 s |
+| One Redis answer that takes 0.7 s, at 25 requests per second | 126 of 200 requests refused | 1 of 200 refused |
+
+The first one protects forecasts only: market rows of other visitors still wait while the downloads that such a client's quota allows are under way.
+
 ## Verification limits
 
 Automated tests use deterministic market data and do not establish live feed availability or forecast accuracy. `docs/backtest_results.md` describes the engines of version 0.5; the evidence for the current forecast is in `research/2026-12-range-study`. Forecast days follow each exchange's own holidays where Aurion knows the exchange, which includes the main index of New York (also Dow Jones and Nasdaq), Amsterdam, Paris, Frankfurt and London. Other symbols skip weekends only.
