@@ -33,7 +33,7 @@ function startWorker({ cacheNames = [], network = () => Promise.reject(new TypeE
     clients: { claim: async () => {} },
     addEventListener: (type, listener) => { listeners[type] = listener; },
   };
-  const assets = runInNewContext(`${SOURCE}; ASSETS`, { self, caches, fetch: network, Request: LocalRequest, Response, URL, JSON });
+  const { ASSETS, CACHE_VERSION } = runInNewContext(`${SOURCE}; ({ ASSETS, CACHE_VERSION })`, { self, caches, fetch: network, Request: LocalRequest, Response, URL, JSON });
   async function send(type, event = {}) {
     const waiting = [];
     let answer = null;
@@ -42,7 +42,7 @@ function startWorker({ cacheNames = [], network = () => Promise.reject(new TypeE
     await Promise.all(waiting);
     return response;
   }
-  return { assets: [...assets], stored, send };
+  return { assets: [...ASSETS], version: CACHE_VERSION, stored, send };
 }
 
 const request = (path, mode = "no-cors", method = "GET") => ({ request: { url: `http://aurion.test${path}`, mode, method } });
@@ -66,16 +66,15 @@ test("every listed file exists, because one missing file stops the whole install
   assert.equal(new Set(assets).size, assets.length);
 });
 
-test("the version keeps the form that CI rewrites", () => {
-  assert.match(SOURCE, /const CACHE_VERSION = "aurion-v[^"']*";/);
-  assert.equal(SOURCE.match(/aurion-v/g).length, 2);
+test("the version has the form that CI rewrites, or the commit that CI put there", () => {
+  assert.match(startWorker().version, /^aurion-(v\d+\.\d+\.\d+|[0-9a-f]{7,40})$/);
 });
 
 test("a new version removes its own old caches and leaves others alone", async () => {
   const worker = startWorker({ cacheNames: ["aurion-v0.6.0", "someone-else"] });
   await worker.send("install");
   await worker.send("activate");
-  assert.deepEqual([...worker.stored.keys()], ["someone-else", "aurion-v0.7.0"]);
+  assert.deepEqual([...worker.stored.keys()], ["someone-else", worker.version]);
 });
 
 test("without a connection the page and its files come from the cache", async () => {
@@ -96,14 +95,14 @@ test("a newer file replaces the copy", async () => {
   const worker = startWorker({ network: async () => new Response("newer") });
   await worker.send("install");
   assert.equal(await (await worker.send("fetch", request("/js/main.js?v=2"))).text(), "newer");
-  assert.equal(await worker.stored.get("aurion-v0.7.0").get("/js/main.js").text(), "newer");
+  assert.equal(await worker.stored.get(worker.version).get("/js/main.js").text(), "newer");
 });
 
 test("a failing server does not overwrite the copy", async () => {
   const worker = startWorker({ network: async () => new Response("broken", { status: 500 }) });
   await worker.send("install");
   await worker.send("fetch", request("/js/main.js"));
-  assert.equal(await worker.stored.get("aurion-v0.7.0").get("/js/main.js").text(), "copy");
+  assert.equal(await worker.stored.get(worker.version).get("/js/main.js").text(), "copy");
 });
 
 test("a gateway that has no server behind it does not hide the copy", async () => {
@@ -112,7 +111,7 @@ test("a gateway that has no server behind it does not hide the copy", async () =
     await worker.send("install");
     assert.equal(await (await worker.send("fetch", request("/js/main.js"))).text(), "copy", `${status}`);
     assert.equal(await (await worker.send("fetch", request("/", "navigate"))).text(), "copy", `${status}`);
-    assert.equal(await worker.stored.get("aurion-v0.7.0").get("/js/main.js").text(), "copy");
+    assert.equal(await worker.stored.get(worker.version).get("/js/main.js").text(), "copy");
   }
 });
 
