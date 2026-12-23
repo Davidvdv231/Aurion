@@ -1,120 +1,96 @@
 import React from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { ScrollView, View } from "react-native";
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Masthead } from "@/components/Masthead";
-import { useAuth } from "@/context/AuthContext";
+import { AurionSymbol, Wordmark } from "@/components/Brand";
+import { Button } from "@/components/Button";
+import { Copy, Heading } from "@/components/Copy";
+import { useSettings } from "@/context/SettingsContext";
+import { useLayout } from "@/hooks/useLayout";
+import { IntroFigure } from "@/intro/IntroFigure";
+import type { RootStackParamList } from "@/navigation/types";
 import { makeStyles } from "@/theme/theme";
+import { fittingSize } from "@/utils/textWidth";
 
-export function WelcomeScreen() {
-  const { enterAsGuest } = useAuth();
+const HEADLINE = ["A range can be wrong.", "Aurion shows how often."];
+const LARGEST = { phone: 40, tablet: 56 };
+/** Next to text set this large, one line per sentence would be smaller than the text itself. */
+const LARGE_TEXT_SIZE = 44;
+/** Height of everything on the screen that is not the figure, on a narrow phone. */
+const AROUND_FIGURE = 430;
+const FIGURE = { least: 160, phone: 440, tablet: 640 };
+
+/** The idea in one screen, with a real range that went wrong. */
+export function WelcomeScreen({ navigation }: NativeStackScreenProps<RootStackParamList, "Intro">) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-
+  const { width, height, gutter, isTablet, isLargeText } = useLayout();
+  const { change } = useSettings();
+  const begin = () => {
+    // Saved for next time; if that fails, the introduction shows once more and nothing else is lost.
+    void change({ isIntroduced: true });
+    if (navigation.canGoBack()) navigation.goBack();
+    else navigation.replace("Tabs");
+  };
+  const side = { paddingHorizontal: gutter };
+  const device = isTablet ? "tablet" : "phone";
+  const headline = isLargeText && !isTablet ? LARGE_TEXT_SIZE : fittingSize(HEADLINE, width - 2 * gutter, LARGEST[device]);
+  const room = height - insets.top - insets.bottom - AROUND_FIGURE;
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}
-    >
-      <Masthead />
-
-      <View style={styles.body}>
-        <Text style={styles.title} accessibilityRole="header">
-          Forecast markets with context, not certainty.
-        </Text>
-        <Text style={styles.paragraph}>
-          You get a price path with a range around it. The range matters as much as the line: a wide
-          range means the model is unsure, and Aurion will not hide that.
-        </Text>
-        <Text style={styles.paragraph}>
-          The ML analog model only answers when it beats a simple statistical baseline on recent
-          history. When it doesn't, you see the baseline instead, together with the reason.
-        </Text>
-
-        <View style={styles.actions}>
-          <Pressable
-            onPress={enterAsGuest}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-          >
-            <Text style={styles.buttonText}>Continue as guest</Text>
-            <Text style={styles.buttonText} aria-hidden>
-              {"→"}
-            </Text>
-          </Pressable>
-          <Text style={styles.fine}>No account needed. Your watchlist stays on this device.</Text>
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <View style={[styles.brand, side]} role="img" aria-label="Aurion">
+          <AurionSymbol size={22} />
+          <Wordmark height={20} />
         </View>
+        <View style={[styles.words, side]}>
+          <Heading
+            level={1} size="figure" strong={false} estimate allowFontScaling={false}
+            style={{ fontSize: headline, lineHeight: Math.round(headline * 1.08), letterSpacing: headline * -0.018 }}
+          >
+            {HEADLINE.join("\n")}
+          </Heading>
+          <Copy>
+            Aurion says how far a price could move, and on how many past days a range like that held. It is built to hold on 80 of 100.
+          </Copy>
+        </View>
+        <View>
+          <IntroFigure width={width} height={Math.round(Math.max(FIGURE.least, Math.min(FIGURE[device], room)))} />
+          <Copy size="small" tone="ink2" style={[styles.caption, side]}>
+            This one was wrong. Until 19 February 2020 the range for this S&P 500 fund had held on 80% of test days. Two trading days later the price fell out of it, and stayed out for the rest of the 30.
+          </Copy>
+        </View>
+      </ScrollView>
+      <View style={[styles.foot, side, { paddingBottom: insets.bottom + 16 }]}>
+        <Button label="See the markets" kind="solid" onPress={begin} testID="begin" />
       </View>
-
-      <Text style={styles.colophon}>
-        Aurion provides market analysis, not financial advice. Forecasts are statistical estimates, and
-        past performance does not guarantee future results.
-      </Text>
-    </ScrollView>
+    </View>
   );
 }
 
 const useStyles = makeStyles((theme) => ({
   screen: {
     flex: 1,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.page,
   },
   content: {
-    flexGrow: 1,
-    paddingHorizontal: theme.gutter,
+    gap: theme.space.xl,
+    paddingBottom: theme.space.xl,
   },
-  body: {
-    flex: 1,
-    gap: theme.space.lg,
-    paddingTop: theme.space.xxl,
-    paddingBottom: theme.space.xxl,
-  },
-  title: {
-    fontSize: 32,
-    lineHeight: 38,
-    letterSpacing: -0.6,
-    fontFamily: theme.fonts.sansSemiBold,
-    color: theme.colors.ink,
-    marginBottom: theme.space.sm,
-  },
-  paragraph: {
-    ...theme.text.body,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink2,
-  },
-  actions: {
-    marginTop: theme.space.xl,
-    gap: theme.space.md,
-  },
-  button: {
-    alignSelf: "flex-start",
+  brand: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    minHeight: 48,
-    paddingHorizontal: 22,
-    borderRadius: theme.radius,
-    backgroundColor: theme.colors.buttonBg,
+    gap: 9,
+    minHeight: theme.target,
   },
-  pressed: {
-    opacity: 0.85,
+  words: {
+    gap: theme.space.md,
   },
-  buttonText: {
-    ...theme.text.body,
-    fontFamily: theme.fonts.sansSemiBold,
-    color: theme.colors.buttonFg,
+  caption: {
+    paddingTop: theme.space.md,
   },
-  fine: {
-    ...theme.text.fine,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink3,
-  },
-  colophon: {
-    ...theme.text.fine,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink3,
-    paddingTop: theme.space.lg,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.grid,
+  foot: {
+    paddingTop: theme.space.md,
   },
 }));

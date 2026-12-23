@@ -1,70 +1,197 @@
-import React from "react";
-import { Pressable, Text, View } from "react-native";
+import React, { memo } from "react";
+import { Pressable, View } from "react-native";
 
+import type { Quote } from "@/api/types";
+import { ApiError } from "@/api/errors";
+import { Button } from "@/components/Button";
+import { Copy } from "@/components/Copy";
+import { HeldBar } from "@/components/HeldBar";
+import { MiniPlate } from "@/components/MiniPlate";
+import type { Row } from "@/hooks/useRows";
+import type { RowResult } from "@/services/marketService";
 import { makeStyles } from "@/theme/theme";
+import { describeFailure } from "@/utils/failures";
+import { day, price, shortDay } from "@/utils/format";
+import type { Asset } from "@/utils/matching";
+import { assetName, conditionWords, distance, rangeEnds, shortRecord } from "@/utils/words";
+
+const MINI = { width: 124, height: 72 };
 
 interface AssetRowProps {
-  symbol: string;
-  name: string;
-  meta?: string;
-  onPress: () => void;
-  trailing?: React.ReactNode;
+  row: Row;
+  /** Under each other instead of side by side, for large text. */
+  isStacked: boolean;
+  onOpen: (asset: Asset) => void;
+  onRetry: (asset: Asset) => void;
+  /** A control at the end of the first line, such as the bookmark. */
+  renderAction: (asset: Asset, name: string) => React.ReactNode;
 }
 
-export function AssetRow({ symbol, name, meta, onPress, trailing }: AssetRowProps) {
+/** One asset: what it cost, how far it could move, and how often such a range held. */
+export const AssetRow = memo(function AssetRow({ row, isStacked, onOpen, onRetry, renderAction }: AssetRowProps) {
   const styles = useStyles();
+  const { asset, result } = row;
+  const name = result?.quote ? assetName(result.quote) : asset.name ?? asset.symbol;
   return (
-    <View style={styles.row}>
+    <View style={styles.row} testID={`row-${asset.symbol}`}>
       <Pressable
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityLabel={`Open the forecast for ${symbol}, ${name}`}
-        style={({ pressed }) => [styles.main, pressed && styles.pressed]}
+        role="link"
+        aria-label={result?.quote ? rowLabel(name, result.quote) : name}
+        onPress={() => onOpen(result?.quote ? { ...asset, name } : asset)}
+        style={({ pressed }) => [styles.press, pressed && styles.pressed]}
       >
-        <Text style={styles.symbol}>{symbol}</Text>
-        <Text style={styles.name} numberOfLines={1}>
-          {name}
-        </Text>
-        {meta ? <Text style={styles.meta}>{meta}</Text> : null}
+        <View style={styles.identity}>
+          <Copy size="lead" strong numberOfLines={isStacked ? undefined : 1}>{name}</Copy>
+          <Identity asset={asset} result={result} />
+        </View>
+        {result?.quote && <Forecast quote={result.quote} isStacked={isStacked} />}
+        {!result && <GhostForecast />}
       </Pressable>
-      {trailing}
+      <View style={styles.action}>{renderAction(asset, name)}</View>
+      {result?.failure?.retryable && (
+        <View style={styles.retry}><Button label="Try again" onPress={() => onRetry(asset)} /></View>
+      )}
+    </View>
+  );
+});
+
+function Identity({ asset, result }: { asset: Asset; result?: RowResult }) {
+  if (result?.failure) {
+    const { code, message, retryable } = result.failure;
+    const { title } = describeFailure(new ApiError({ kind: "http", code, message, retryable }), { asset });
+    return <Copy size="small" tone="ink2">{title}</Copy>;
+  }
+  if (!result?.quote) return <Copy size="small" tone="ink2">{asset.symbol}</Copy>;
+  const { symbol, last_close: close, currency, as_of: asOf, stale } = result.quote;
+  return (
+    <Copy size="small" tone="ink2" tabular>
+      {`${symbol}, `}
+      <Copy size="small" strong>{price(close, currency)}</Copy>
+      {stale ? ". " : ` on ${shortDay(asOf)}`}
+      {stale && <Copy size="small" strong>{`Old: ${shortDay(asOf)}`}</Copy>}
+    </Copy>
+  );
+}
+
+function Forecast({ quote, isStacked }: { quote: Quote; isStacked: boolean }) {
+  const styles = useStyles();
+  const { range, currency, conditions } = quote;
+  const [low, high] = rangeEnds(range.lower, range.upper, currency);
+  const { held, verdict } = shortRecord(range);
+  return (
+    <View style={isStacked ? styles.stacked : styles.beside}>
+      <MiniPlate quote={quote} width={MINI.width} height={MINI.height} />
+      <View style={isStacked ? undefined : styles.words}>
+        <Copy estimate style={styles.range}>{`${low} to ${high}`}</Copy>
+        <Copy size="fine" tone="ink2">{`on ${day(range.until, range.until)}`}</Copy>
+        {held !== null && range.held !== null && <View style={styles.held}><HeldBar held={range.held} /></View>}
+        <Copy size="fine">{held ?? verdict}</Copy>
+        <Copy size="fine" tone="ink2">{[held && verdict, conditionWords(conditions)].filter(Boolean).join(". ")}</Copy>
+      </View>
     </View>
   );
 }
 
+function GhostForecast() {
+  const styles = useStyles();
+  return (
+    <View style={styles.beside} aria-hidden>
+      <View style={[styles.ghost, MINI]} />
+      <View style={[styles.words, styles.ghostWords]}>
+        <View style={[styles.ghost, styles.ghostRange]} />
+        <View style={[styles.ghost, styles.ghostLine]} />
+      </View>
+    </View>
+  );
+}
+
+/** Placeholder for a row whose asset is not known yet. */
+export function GhostRow() {
+  const styles = useStyles();
+  return (
+    <View style={styles.row} aria-hidden>
+      <View style={styles.press}>
+        <View style={styles.identity}>
+          <View style={[styles.ghost, styles.ghostName]} />
+          <View style={[styles.ghost, styles.ghostLine]} />
+        </View>
+        <GhostForecast />
+      </View>
+    </View>
+  );
+}
+
+function rowLabel(name: string, quote: Quote): string {
+  const { range, currency } = quote;
+  const [low, high] = rangeEnds(range.lower, range.upper, currency);
+  const { held, verdict } = shortRecord(range);
+  return [
+    name,
+    `closed at ${price(quote.last_close, currency)} on ${shortDay(quote.as_of)}`,
+    `Range ${low} to ${high} on ${day(range.until, range.until)}, ${distance(range.lower_pct, range.upper_pct)} the last close`,
+    [held, verdict].filter(Boolean).join(", "),
+  ].join(". ");
+}
+
 const useStyles = makeStyles((theme) => ({
   row: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.grid,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.rule,
   },
-  main: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "baseline",
+  press: {
     gap: theme.space.md,
-    minHeight: 48,
-    paddingVertical: theme.space.md,
+    paddingTop: theme.space.md,
+    paddingBottom: theme.space.lg,
   },
   pressed: {
-    backgroundColor: theme.colors.hover,
+    opacity: 0.6,
   },
-  symbol: {
-    ...theme.text.body,
-    fontFamily: theme.fonts.monoMedium,
-    color: theme.colors.ink,
-    minWidth: 80,
+  identity: {
+    paddingRight: theme.target,
   },
-  name: {
-    ...theme.text.small,
+  action: {
+    position: "absolute",
+    top: theme.space.xs,
+    right: -11,
+  },
+  retry: {
+    paddingBottom: theme.space.lg,
+  },
+  beside: {
+    flexDirection: "row",
+    gap: theme.space.lg,
+  },
+  stacked: {
+    gap: theme.space.sm,
+  },
+  words: {
     flex: 1,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink3,
   },
-  meta: {
-    ...theme.text.fine,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink3,
+  range: {
+    ...theme.text.title,
+    letterSpacing: -0.2,
+  },
+  held: {
+    marginTop: theme.space.xs,
+  },
+  ghost: {
+    backgroundColor: theme.colors.plate,
+  },
+  ghostWords: {
+    gap: theme.space.sm,
+  },
+  ghostName: {
+    width: "45%",
+    height: 18,
+    marginVertical: 4,
+  },
+  ghostRange: {
+    width: "80%",
+    height: 24,
+  },
+  ghostLine: {
+    width: "55%",
+    height: 14,
+    marginVertical: 4,
   },
 }));

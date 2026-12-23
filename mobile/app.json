@@ -5,25 +5,54 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#e6ebe8",
     "scheme": "aurion",
-    "jsEngine": "hermes",
     "platforms": [
       "ios",
       "android",
       "web"
     ],
     "android": {
-      "package": "com.aurion.app"
+      "package": "com.aurion.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "monochromeImage": "./assets/adaptive-monochrome.png",
+        "backgroundColor": "#e6ebe8"
+      }
     },
     "ios": {
-      "bundleIdentifier": "com.aurion.app"
+      "bundleIdentifier": "com.aurion.app",
+      "supportsTablet": true,
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png",
+        "tinted": "./assets/icon-tinted.png"
+      }
     },
     "web": {
-      "bundler": "metro"
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "Aurion",
+      "lang": "en"
     },
     "plugins": [
       "expo-status-bar",
-      "expo-font"
+      "expo-font",
+      "expo-system-ui",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-light.png",
+          "imageWidth": 140,
+          "backgroundColor": "#e6ebe8",
+          "dark": {
+            "image": "./assets/splash-dark.png",
+            "backgroundColor": "#191417"
+          }
+        }
+      ]
     ]
   }
 }

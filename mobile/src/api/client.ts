@@ -1,160 +1,157 @@
+// Every request Aurion makes.
+
+import { ApiError, RequestCancelled } from "@/api/errors";
 import type {
   AssetType,
-  ForecastEngine,
+  DisplayCurrency,
+  Engine,
   PredictRequest,
   PredictResponse,
-  SupportedCurrency,
-  TickerSearchResponse,
-  TopAssetsResponse,
+  QuotesResponse,
+  TickerItem,
 } from "@/api/types";
+import { ContractError, readPrediction, readQuotes, readTickers } from "@/api/validate";
 
 const LOCAL_DEV_BASE_URL = "http://127.0.0.1:8000";
+const FORECAST_TIMEOUT_MS = 90_000;
+const QUOTES_TIMEOUT_MS = 60_000;
+const LOOKUP_TIMEOUT_MS = 15_000;
+const DEFAULT_WAIT_SECONDS = 60;
+const MAX_WAIT_SECONDS = 600;
+const QUOTE_HORIZON_DAYS = 30;
 
-const REQUEST_TIMEOUT_MS = 15_000;
+/** The API refuses more symbols than this in one request. */
+export const MAX_QUOTES = 12;
 
-export class ApiError extends Error {
-  constructor(message: string, public status?: number) {
-    super(message);
-    this.name = "ApiError";
-  }
+export interface AssetId {
+  assetType: AssetType;
+  symbol: string;
 }
 
-function resolveBaseUrl() {
+export interface ForecastQuery extends AssetId {
+  days: number;
+  engine: Engine;
+  currency: DisplayCurrency;
+}
+
+interface RequestOptions {
+  timeoutMs: number;
+  signal?: AbortSignal;
+  body?: PredictRequest;
+}
+
+/** Where the API lives. The same address serves the web app. */
+export function apiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_BASE_URL?.trim();
-  if (configured) {
-    return configured.replace(/\/+$/, "");
-  }
-  if (__DEV__) {
-    return LOCAL_DEV_BASE_URL;
-  }
-  throw new ApiError("EXPO_PUBLIC_API_BASE_URL is not configured for this build.", 0);
+  if (configured) return configured.replace(/\/+$/, "");
+  if (__DEV__) return LOCAL_DEV_BASE_URL;
+  throw new ApiError({ kind: "contract", code: "not_configured", retryable: false });
 }
 
-async function requestJson<T>(path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
-  const baseUrl = resolveBaseUrl();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  const callerSignal = init?.signal;
-  const cancel = () => controller.abort();
-  if (callerSignal?.aborted) cancel();
-  callerSignal?.addEventListener("abort", cancel, { once: true });
-  const headers = new Headers(init?.headers);
-  if (!headers.has("Accept")) headers.set("Accept", "application/json");
+/** Seconds to wait from a Retry-After header: whole seconds or a date. */
+export function secondsToWait(header: string | null, now = Date.now()): number {
+  if (!header) return DEFAULT_WAIT_SECONDS;
+  const seconds = /^\d+$/.test(header.trim()) ? Number(header) : Math.ceil((Date.parse(header) - now) / 1000);
+  if (!Number.isFinite(seconds)) return DEFAULT_WAIT_SECONDS;
+  return Math.min(MAX_WAIT_SECONDS, Math.max(1, seconds));
+}
 
+function parseJson(text: string): unknown {
   try {
-    const response = await fetch(`${baseUrl}${path}`, {
-      ...init,
-      headers,
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+interface ErrorEnvelope {
+  error?: { code?: unknown; message?: unknown; retryable?: unknown; details?: { request_id?: unknown } | null };
+}
+
+function failureFrom(response: Response, payload: unknown): ApiError {
+  const error = (payload as ErrorEnvelope | null | undefined)?.error;
+  const limited = response.status === 429;
+  const reference = error?.details?.request_id ?? response.headers.get("X-Request-Id");
+  return new ApiError({
+    kind: "http",
+    status: response.status,
+    code: limited ? "rate_limited" : typeof error?.code === "string" ? error.code : "server_error",
+    message: typeof error?.message === "string" ? error.message : "",
+    retryable: error?.retryable === true || response.status >= 500 || limited,
+    retryAfterSeconds: limited ? secondsToWait(response.headers.get("Retry-After")) : null,
+    requestId: typeof reference === "string" ? reference : null,
+  });
+}
+
+/** The answer as text, with the timeout running until the last byte is in. */
+async function send(path: string, { timeoutMs, signal, body }: RequestOptions) {
+  const url = `${apiBaseUrl()}${path}`;
+  if (signal?.aborted) throw new RequestCancelled();
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  const timer = setTimeout(stop, timeoutMs);
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    const response = await fetch(url, {
+      method: body ? "POST" : "GET",
+      headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
-    const text = await response.text();
-    let payload: unknown;
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      throw new ApiError(response.ok ? "API returned invalid JSON." : `API request failed with status ${response.status}`, response.ok ? 502 : response.status);
-    }
-    if (!response.ok) {
-      const errorPayload = payload as { error?: { message?: string }; detail?: string } | null;
-      const message = errorPayload?.error?.message || errorPayload?.detail;
-      throw new ApiError(typeof message === "string" ? message : `API request failed with status ${response.status}`, response.status);
-    }
-    return payload as T;
-  } catch (err: unknown) {
-    if (controller.signal.aborted && !callerSignal?.aborted) {
-      throw new ApiError("Request timed out", 0);
-    }
-    throw err;
+    return { response, text: await response.text() };
+  } catch {
+    if (signal?.aborted) throw new RequestCancelled();
+    const timedOut = controller.signal.aborted;
+    throw new ApiError(timedOut ? { kind: "timeout", code: "timeout" } : { kind: "offline", code: "offline" });
   } finally {
-    clearTimeout(timeout);
-    callerSignal?.removeEventListener("abort", cancel);
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
   }
 }
 
-const isText = (value: unknown): value is string => typeof value === "string";
-const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-const isPositive = (value: unknown): value is number => isFiniteNumber(value) && value > 0;
-const isOptionalText = (value: unknown) => value == null || isText(value);
-
-function validateTickerList(items: unknown): void {
-  if (!Array.isArray(items) || !items.every(item => item
-      && isText(item.symbol) && item.symbol.length > 0 && isText(item.name)
-      && isText(item.exchange) && isText(item.region) && isFiniteNumber(item.popularity)
-      && ["stock", "crypto"].includes(item.asset_type))) {
-    throw new ApiError("API returned invalid ticker data.", 502);
+async function request<T>(path: string, read: (payload: unknown) => T, options: RequestOptions): Promise<T> {
+  const { response, text } = await send(path, options);
+  const payload = parseJson(text);
+  if (!response.ok) throw failureFrom(response, payload);
+  try {
+    return read(payload);
+  } catch (error: unknown) {
+    if (!(error instanceof ContractError)) throw error;
+    const requestId = response.headers.get("X-Request-Id");
+    throw new ApiError({ kind: "contract", code: "unreadable", status: response.status, message: error.path, requestId });
   }
 }
 
-function validatePrediction(data: PredictResponse, horizon: number): PredictResponse {
-  if (!data || typeof data.symbol !== "string" || !isPositive(data.stats?.last_close)
-      || !isPositive(data.summary?.expected_price) || !isFiniteNumber(data.summary?.expected_return_pct)
-      || !["bullish", "bearish", "neutral"].includes(data.summary?.trend)
-      || !["low", "medium", "high"].includes(data.summary?.confidence_tier)
-      || !isText(data.summary?.signal)
-      || ![data.currency, data.engine_note, data.disclaimer].every(isText)
-      || ![data.degradation_message, data.degradation_reason].every(isOptionalText)
-      || !data.source || ![data.source.market_data, data.source.forecast].every(isText)
-      || !Array.isArray(data.source.data_warnings) || !data.source.data_warnings.every(isText)
-      || !Array.isArray(data.history) || data.history.length === 0
-      || !data.history.every(point => point && isText(point.date) && isPositive(point.close))
-      || !Array.isArray(data.forecast) || data.forecast.length !== horizon
-      || !data.forecast.every(point => point && isText(point.date)
-        && [point.predicted, point.lower, point.upper].every(isPositive)
-        && point.lower <= point.predicted && point.predicted <= point.upper)) {
-    throw new ApiError("API returned invalid forecast data.", 502);
-  }
-  const evaluation = data.evaluation;
-  if (evaluation != null && (typeof evaluation !== "object"
-      || ![evaluation.mae, evaluation.rmse, evaluation.mape, evaluation.directional_accuracy,
-        evaluation.validation_windows].every(value => value == null || isFiniteNumber(value)))) {
-    throw new ApiError("API returned invalid forecast evaluation.", 502);
-  }
-  const explanation = data.explanation;
-  if (explanation != null && (!isText(explanation.narrative)
-      || !isOptionalText(explanation.nearest_analog_date)
-      || !Array.isArray(explanation.top_features)
-      || !explanation.top_features.every(feature => feature && isText(feature.feature)
-        && ["higher", "lower", "similar"].includes(feature.relation)))) {
-    throw new ApiError("API returned invalid forecast data.", 502);
-  }
-  return data;
-}
-
-export function createApiClient() {
-  return {
-    health: () => requestJson<{ status: string; timestamp: string }>("/api/health"),
-    searchTickers: (query: string, assetType: AssetType, limit = 12) =>
-      requestJson<TickerSearchResponse>(
-        `/api/tickers?query=${encodeURIComponent(query)}&asset_type=${assetType}&limit=${limit}`,
-      ).then(data => { validateTickerList(data?.tickers); return data; }),
-    topAssets: (assetType: AssetType, limit = 8) =>
-      requestJson<TopAssetsResponse>(`/api/top-assets?asset_type=${assetType}&limit=${limit}`)
-        .then(data => { validateTickerList(data?.items); return data; }),
-    predict: (
-      symbol: string,
-      assetType: AssetType,
-      horizon = 7,
-      engine: ForecastEngine = "ml",
-      displayCurrency?: SupportedCurrency,
-      signal?: AbortSignal,
-    ) => {
-      const body: PredictRequest = {
-        symbol,
-        asset_type: assetType,
-        horizon,
-        engine,
-      };
-      if (displayCurrency) {
-        body.display_currency = displayCurrency;
-      }
-      return requestJson<PredictResponse>("/api/predict", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal,
-      }, 90_000).then(data => validatePrediction(data, horizon));
+export function fetchForecast(query: ForecastQuery, signal?: AbortSignal): Promise<PredictResponse> {
+  return request("/api/predict", (payload) => readPrediction(payload, query.days), {
+    timeoutMs: FORECAST_TIMEOUT_MS,
+    signal,
+    body: {
+      symbol: query.symbol,
+      asset_type: query.assetType,
+      horizon: query.days,
+      engine: query.engine,
+      display_currency: query.currency,
     },
-  };
+  });
 }
 
-export type ApiClient = ReturnType<typeof createApiClient>;
+/** Market rows for at most MAX_QUOTES assets. */
+export function fetchQuotes(assets: readonly AssetId[], signal?: AbortSignal): Promise<QuotesResponse> {
+  const symbols = assets.map(({ assetType, symbol }) => `${assetType}:${symbol}`).join(",");
+  const path = `/api/quotes?symbols=${encodeURIComponent(symbols)}&horizon=${QUOTE_HORIZON_DAYS}`;
+  return request(path, readQuotes, { timeoutMs: QUOTES_TIMEOUT_MS, signal });
+}
+
+const listIn = (field: "tickers" | "items") => (payload: unknown) =>
+  readTickers((payload as Record<string, unknown> | null | undefined)?.[field]);
+
+export function searchTickers(text: string, assetType: AssetType, signal?: AbortSignal): Promise<TickerItem[]> {
+  const path = `/api/tickers?query=${encodeURIComponent(text)}&asset_type=${assetType}&limit=8`;
+  return request(path, listIn("tickers"), { timeoutMs: LOOKUP_TIMEOUT_MS, signal });
+}
+
+export function fetchTopAssets(assetType: AssetType, signal?: AbortSignal): Promise<TickerItem[]> {
+  const path = `/api/top-assets?asset_type=${assetType}&limit=${MAX_QUOTES}`;
+  return request(path, listIn("items"), { timeoutMs: LOOKUP_TIMEOUT_MS, signal });
+}

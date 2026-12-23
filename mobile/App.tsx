@@ -1,70 +1,91 @@
-import React, { useMemo } from "react";
-import { View } from "react-native";
+import React, { useEffect, useMemo, useState } from "react";
 import { DarkTheme, DefaultTheme, NavigationContainer, type Theme as NavigationTheme } from "@react-navigation/native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import * as SplashScreen from "expo-splash-screen";
+import * as SystemUI from "expo-system-ui";
 import { useFonts } from "expo-font";
-import { IBMPlexMono_400Regular } from "@expo-google-fonts/ibm-plex-mono/400Regular";
-import { IBMPlexMono_500Medium } from "@expo-google-fonts/ibm-plex-mono/500Medium";
-import { IBMPlexSans_400Regular } from "@expo-google-fonts/ibm-plex-sans/400Regular";
-import { IBMPlexSans_500Medium } from "@expo-google-fonts/ibm-plex-sans/500Medium";
-import { IBMPlexSans_600SemiBold } from "@expo-google-fonts/ibm-plex-sans/600SemiBold";
+import { AveriaSerifLibre_300Light } from "@expo-google-fonts/averia-serif-libre/300Light";
+import { Overpass_400Regular } from "@expo-google-fonts/overpass/400Regular";
+import { Overpass_600SemiBold } from "@expo-google-fonts/overpass/600SemiBold";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { AuthProvider } from "@/context/AuthContext";
+import { MessageProvider } from "@/context/MessageContext";
+import { SettingsProvider, useSettings } from "@/context/SettingsContext";
 import { WatchlistProvider } from "@/context/WatchlistContext";
+import { createLinking } from "@/navigation/linking";
 import { RootNavigator } from "@/navigation/RootNavigator";
-import { useTheme } from "@/theme/theme";
+import { useTheme, type Theme } from "@/theme/theme";
+
+// Until the fonts and the saved choices are in. It fails only when the splash is already gone.
+SplashScreen.preventAutoHideAsync().catch(() => undefined);
+
+function navigationTheme({ scheme, colors, fonts }: Theme): NavigationTheme {
+  const base = scheme === "dark" ? DarkTheme : DefaultTheme;
+  return {
+    ...base,
+    colors: {
+      ...base.colors,
+      background: colors.page,
+      card: colors.page,
+      text: colors.ink,
+      border: colors.rule,
+      primary: colors.ink,
+      notification: colors.mark,
+    },
+    fonts: {
+      regular: { fontFamily: fonts.measured, fontWeight: "400" },
+      medium: { fontFamily: fonts.measured, fontWeight: "400" },
+      bold: { fontFamily: fonts.strong, fontWeight: "600" },
+      heavy: { fontFamily: fonts.strong, fontWeight: "600" },
+    },
+  };
+}
+
+function Screens() {
+  const theme = useTheme();
+  const { isReady, isIntroduced } = useSettings();
+  const [fontsLoaded, fontError] = useFonts({ AveriaSerifLibre_300Light, Overpass_400Regular, Overpass_600SemiBold });
+  const isComplete = isReady && (fontsLoaded || fontError !== null);
+  // Asked once per path, long after the first render, so it has to be the value of that moment.
+  const [introduced] = useState(() => ({ current: isIntroduced }));
+  introduced.current = isIntroduced;
+  const linking = useMemo(() => createLinking(() => introduced.current), [introduced]);
+  const colors = useMemo(() => navigationTheme(theme), [theme]);
+
+  useEffect(() => {
+    // The window behind the app, which shows for a moment when the keyboard or a rotation moves.
+    SystemUI.setBackgroundColorAsync(theme.colors.page).catch(() => undefined);
+  }, [theme]);
+  useEffect(() => {
+    if (isComplete) SplashScreen.hide();
+  }, [isComplete]);
+
+  if (!isComplete) return null;
+  return (
+    <NavigationContainer
+      theme={colors}
+      linking={linking}
+      documentTitle={{ formatter: (options) => (options?.title && options.title !== "Aurion" ? `${options.title}, Aurion` : "Aurion") }}
+    >
+      <StatusBar style={theme.scheme === "dark" ? "light" : "dark"} />
+      <RootNavigator />
+    </NavigationContainer>
+  );
+}
 
 export default function App() {
-  const theme = useTheme();
-  // Only the five cuts the UI uses are bundled; a failed load falls back to the system font.
-  const [fontsLoaded, fontError] = useFonts({
-    IBMPlexSans_400Regular,
-    IBMPlexSans_500Medium,
-    IBMPlexSans_600SemiBold,
-    IBMPlexMono_400Regular,
-    IBMPlexMono_500Medium,
-  });
-
-  const navigationTheme = useMemo<NavigationTheme>(() => {
-    const base = theme.scheme === "dark" ? DarkTheme : DefaultTheme;
-    return {
-      ...base,
-      colors: {
-        ...base.colors,
-        background: theme.colors.surface,
-        card: theme.colors.surface,
-        text: theme.colors.ink,
-        border: theme.colors.grid,
-        primary: theme.colors.ink,
-        notification: theme.colors.accent,
-      },
-      fonts: {
-        regular: { fontFamily: theme.fonts.sans, fontWeight: "400" },
-        medium: { fontFamily: theme.fonts.sansMedium, fontWeight: "500" },
-        bold: { fontFamily: theme.fonts.sansSemiBold, fontWeight: "600" },
-        heavy: { fontFamily: theme.fonts.sansSemiBold, fontWeight: "600" },
-      },
-    };
-  }, [theme]);
-
-  if (!fontsLoaded && !fontError) {
-    return <View style={{ flex: 1, backgroundColor: theme.colors.surface }} />;
-  }
-
   return (
-    <ErrorBoundary>
-      <SafeAreaProvider>
-        <AuthProvider>
-          <WatchlistProvider>
-            <NavigationContainer theme={navigationTheme}>
-              <StatusBar style={theme.scheme === "dark" ? "light" : "dark"} />
-              <RootNavigator />
-            </NavigationContainer>
-          </WatchlistProvider>
-        </AuthProvider>
-      </SafeAreaProvider>
-    </ErrorBoundary>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <SettingsProvider>
+        <ErrorBoundary>
+          <MessageProvider>
+            <WatchlistProvider>
+              <Screens />
+            </WatchlistProvider>
+          </MessageProvider>
+        </ErrorBoundary>
+      </SettingsProvider>
+    </SafeAreaProvider>
   );
 }

@@ -4,208 +4,537 @@ Build the export first (CI does this):
     cd mobile && EXPO_PUBLIC_API_BASE_URL=http://api.aurion.test \
         npx expo export --platform web --output-dir ../build/mobile-web
     MOBILE_WEB_EXPORT_DIR=build/mobile-web python -m pytest tests/test_mobile_web_smoke.py
+
+The answers come from tests/fixtures/api, the same files that the other tests of both apps use.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import subprocess
-import sys
-import time
+import re
+import threading
+from collections.abc import Callable, Iterator
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
-from urllib.request import urlopen
 
 import pytest
-from playwright.sync_api import Route, sync_playwright
+from playwright.sync_api import Browser, Page, Route, expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures" / "api"
 # Same override as tests/test_frontend_smoke.py, for a Chromium that doesn't
 # match the pinned Playwright release (e.g. Claude Code cloud sessions).
 CHROMIUM_EXECUTABLE = os.environ.get("AURION_CHROMIUM_EXECUTABLE") or None
 API_BASE = "http://api.aurion.test"
 PORT = 8767
+PHONE = {"width": 375, "height": 812}
 CORS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 }
-
-
-def _ticker(symbol: str, name: str, asset_type: str) -> dict:
-    return {
-        "symbol": symbol,
-        "name": name,
-        "exchange": "Crypto" if asset_type == "crypto" else "NASDAQ",
-        "region": "GLOBAL" if asset_type == "crypto" else "US",
-        "popularity": 900,
-        "asset_type": asset_type,
-        "source": "catalog",
-    }
-
-
-def _top_assets(asset_type: str) -> dict:
-    items = (
-        [_ticker("BTC-USD", "Bitcoin", "crypto"), _ticker("ETH-USD", "Ethereum", "crypto")]
-        if asset_type == "crypto"
-        else [_ticker("NVDA", "NVIDIA", "stock"), _ticker("MSFT", "Microsoft", "stock")]
-    )
-    return {
-        "generated_at": "2026-10-18T12:00:00+00:00",
-        "asset_type": asset_type,
-        "source": "catalog_fallback",
-        "items": items,
-    }
-
-
-PREDICTION = {
-    "symbol": "BTC-USD",
-    "requested_symbol": "BTC-USD",
-    "asset_type": "crypto",
-    "currency": "USD",
-    "native_currency": "USD",
-    "display_currency": "USD",
-    "generated_at": "2026-10-18T12:00:00+00:00",
-    "horizon_days": 7,
-    "engine_requested": "stat",
-    "engine_used": "stat",
-    "model_name": "Statistical Trend",
-    "engine_note": "Damped log-linear trend from the last close, with volatility-based ranges.",
-    "source": {
-        "market_data": "yfinance",
-        "forecast": "stat",
-        "analysis": None,
-        "data_quality": "clean",
-        "data_warnings": [],
-        "stale": False,
-    },
-    "degraded": False,
-    "degradation_code": None,
-    "degradation_message": None,
-    "degradation_reason": None,
-    "history": [
-        {"date": f"2026-10-{day:02d}", "close": 80000.0 + day * 150.0} for day in range(1, 18)
-    ],
-    "forecast": [
-        {
-            "date": f"2026-10-{day:02d}",
-            "predicted": 82600.0 + (day - 18) * 60.0,
-            "lower": 81000.0 - (day - 18) * 400.0,
-            "upper": 84200.0 + (day - 18) * 400.0,
-        }
-        for day in range(18, 25)
-    ],
-    "stats": {"daily_trend_pct": 0.07, "last_close": 82550.0},
-    "summary": {
-        "expected_price": 82960.0,
-        "expected_return_pct": 0.5,
-        "trend": "neutral",
-        "confidence_tier": "medium",
-        "signal": "Neutral",
-    },
-    "evaluation": {
-        "mae": 1650.0,
-        "rmse": 2100.0,
-        "mape": 2.2,
-        "directional_accuracy": 0.5,
-        "validation_windows": 5,
-        "no_change_mape": 2.0,
-        "beats_no_change": False,
-    },
-    "explanation": None,
-    "disclaimer": "This is an estimate, not financial advice.",
+FORECASTS = {
+    "XMPL": "predict-stock",
+    "XWLD": "predict-fallback",
+    "XPNC.L": "predict-converted",
+    "XCN-USD": "predict-crypto",
+    "XTRD": "predict-ml",
+    "XNEW": "predict-untested",
 }
+# A busy machine can take longer than Playwright's five seconds to draw the first screen.
+expect.set_options(timeout=20_000)
+INTRODUCED = "localStorage.setItem('aurion-guest-v1', 'true')"
+
+
+def fixture(name: str) -> dict[str, Any]:
+    return json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def _shortened(forecast: dict[str, Any], days: int) -> dict[str, Any]:
+    """The same forecast for fewer days, with a summary that belongs to its new last day."""
+    points = forecast["forecast"][:days]
+    last_close = forecast["stats"]["last_close"]
+    low, high = points[-1]["lower"], points[-1]["upper"]
+    summary = {
+        **forecast["summary"],
+        "range_low": low,
+        "range_high": high,
+        "range_low_pct": round((low / last_close - 1) * 100, 2),
+        "range_high_pct": round((high / last_close - 1) * 100, 2),
+    }
+    similar = forecast["explanation"]["similar"]
+    if similar is not None:
+        periods = [{**period, "path": period["path"][:days]} for period in similar["periods"]]
+        similar = {**similar, "periods": periods}
+    return {
+        **forecast,
+        "horizon_days": days,
+        "forecast": points,
+        "summary": summary,
+        "explanation": {**forecast["explanation"], "similar": similar},
+    }
+
+
+class FakeApi:
+    """Answers like the backend. Set `is_down` to stop answering at all."""
+
+    def __init__(self) -> None:
+        self.is_down = False
+        self.is_damaged = False
+        self.predictions: list[dict[str, Any]] = []
+        self.quoted: list[list[str]] = []
+        self.unexpected: list[str] = []
+
+    def handle(self, route: Route) -> None:
+        if self.is_down:
+            route.abort("connectionrefused")
+            return
+        if route.request.method == "OPTIONS":
+            route.fulfill(status=204, headers=CORS)
+            return
+        status, body = self._answer(route)
+        route.fulfill(
+            status=status, headers=CORS, content_type="application/json", body=json.dumps(body)
+        )
+
+    def _answer(self, route: Route) -> tuple[int, Any]:
+        address = urlparse(route.request.url)
+        query = {name: values[0] for name, values in parse_qs(address.query).items()}
+        if address.path == "/api/predict":
+            return self._predict(json.loads(route.request.post_data or "{}"))
+        if address.path == "/api/quotes":
+            return 200, self._quotes(query["symbols"].split(","))
+        if address.path == "/api/top-assets":
+            items = self._tickers("", query["asset_type"])
+            return 200, {
+                "generated_at": "2026-12-22T09:00:00+00:00",
+                "asset_type": query["asset_type"],
+                "source": "live",
+                "items": items,
+            }
+        if address.path == "/api/tickers":
+            found = self._tickers(query["query"], query["asset_type"])
+            return 200, {
+                "query": query["query"],
+                "asset_type": query["asset_type"],
+                "tickers": found,
+            }
+        self.unexpected.append(route.request.url)
+        return 404, {}
+
+    def _predict(self, body: dict[str, Any]) -> tuple[int, Any]:
+        self.predictions.append(body)
+        name = FORECASTS.get(body["symbol"])
+        if name is None:
+            error = {"code": "not_found", "message": "No price data found.", "retryable": False}
+            return 404, {"error": error}
+        answer = _shortened(fixture(name), body["horizon"])
+        return 200, {**answer, "stats": None} if self.is_damaged else answer
+
+    def _quotes(self, asked: list[str]) -> dict[str, Any]:
+        self.quoted.append(asked)
+        quotes = fixture("quotes")
+        chosen = [q for q in quotes["quotes"] if f"{q['asset_type']}:{q['symbol']}" in asked]
+        return {**quotes, "quotes": chosen, "failures": []}
+
+    def _tickers(self, text: str, asset_type: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "symbol": quote["symbol"],
+                "name": quote["name"],
+                "exchange": "New York",
+                "region": "US",
+                "popularity": 900,
+                "asset_type": asset_type,
+                "source": "catalog",
+            }
+            for quote in fixture("quotes")["quotes"]
+            if quote["asset_type"] == asset_type
+            and text.lower() in f"{quote['symbol']} {quote['name']}".lower()
+        ]
+
+
+class AppHandler(SimpleHTTPRequestHandler):
+    """The app has one HTML page: every path that is not a file opens it."""
+
+    def send_head(self):  # type: ignore[no-untyped-def]
+        if not Path(self.translate_path(self.path)).is_file():
+            self.path = "/index.html"
+        return super().send_head()
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Keep the output of the tests readable."""
 
 
 @pytest.fixture(scope="module")
-def mobile_web_url():
+def mobile_web_url() -> Iterator[str]:
     export_dir = os.environ.get("MOBILE_WEB_EXPORT_DIR")
     if not export_dir:
         if os.environ.get("CI"):
             pytest.fail("MOBILE_WEB_EXPORT_DIR must point at the Expo web export in CI")
         pytest.skip("Set MOBILE_WEB_EXPORT_DIR to an Expo web export (see module docstring)")
 
-    directory = Path(export_dir)
-    if not directory.is_absolute():
-        directory = ROOT / directory
-    process = subprocess.Popen(
-        [sys.executable, "-m", "http.server", str(PORT), "--bind", "127.0.0.1"],
-        cwd=directory,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    url = f"http://127.0.0.1:{PORT}/"
-    try:
-        deadline = time.time() + 15
-        while time.time() < deadline:
-            try:
-                with urlopen(url, timeout=2):
-                    break
-            except OSError:
-                time.sleep(0.3)
-        else:
-            raise RuntimeError("static server for the mobile export did not start")
-        yield url
-    finally:
-        process.terminate()
-        process.wait(timeout=10)
+    directory = ROOT / export_dir
+    if not (directory / "index.html").is_file():
+        pytest.fail(f"There is no web export in {directory}")
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), partial(AppHandler, directory=str(directory)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{PORT}"
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=10)
 
 
-def test_guest_opens_crypto_forecast_from_live_api(mobile_web_url: str) -> None:
-    predict_bodies: list[dict] = []
-    page_errors: list[str] = []
-
-    def handle_api(route: Route) -> None:
-        request = route.request
-        if request.method == "OPTIONS":
-            route.fulfill(status=204, headers=CORS)
-            return
-        parsed = urlparse(request.url)
-        query = parse_qs(parsed.query)
-        if parsed.path == "/api/top-assets":
-            body: dict = _top_assets(query.get("asset_type", ["stock"])[0])
-        elif parsed.path == "/api/tickers":
-            body = {"query": query.get("query", [""])[0], "asset_type": "stock", "tickers": []}
-        elif parsed.path == "/api/predict":
-            predict_bodies.append(json.loads(request.post_data or "{}"))
-            body = PREDICTION
-        else:
-            route.fulfill(status=404, headers=CORS, content_type="application/json", body="{}")
-            return
-        route.fulfill(
-            status=200, headers=CORS, content_type="application/json", body=json.dumps(body)
-        )
-
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Browser]:
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=CHROMIUM_EXECUTABLE)
-        try:
-            page = browser.new_page(viewport={"width": 420, "height": 860})
-            page.on("pageerror", lambda error: page_errors.append(str(error)))
-            page.route(f"{API_BASE}/**", handle_api)
+        chromium = playwright.chromium.launch(executable_path=CHROMIUM_EXECUTABLE)
+        yield chromium
+        chromium.close()
 
-            page.goto(mobile_web_url, wait_until="networkidle")
-            page.get_by_text("Continue as guest").click()
 
-            page.get_by_text("NVIDIA").wait_for()
-            assert page.get_by_text("demo highlights", exact=False).count() == 0
+@pytest.fixture
+def api() -> FakeApi:
+    return FakeApi()
 
-            page.get_by_text("Crypto", exact=True).click()
-            page.get_by_text("Bitcoin").click()
-            page.get_by_text("Expected price in 7 days").wait_for()
-            page.wait_for_function(
-                "() => document.body.innerText.includes('82,960') || "
-                "document.body.innerText.includes('82960')"
-            )
 
-            assert predict_bodies, "the detail screen never called /api/predict"
-            assert predict_bodies[-1]["symbol"] == "BTC-USD"
-            assert predict_bodies[-1]["asset_type"] == "crypto"
-            assert predict_bodies[-1]["engine"] == "stat"
-            assert page.get_by_text("Demo data", exact=False).count() == 0
-            page.get_by_text("Beats a no-change guess").wait_for()
-            assert page.get_by_text("missed by more than simply assuming", exact=False).is_visible()
-        finally:
-            browser.close()
+OpenApp = Callable[..., Page]
 
-    assert page_errors == []
+
+@pytest.fixture
+def open_app(mobile_web_url: str, browser: Browser, api: FakeApi) -> Iterator[OpenApp]:
+    """Opens a path of the app. No test may leave an error behind on the page."""
+    errors: list[str] = []
+    contexts = []
+
+    def start(path: str = "/", *, introduced: bool = True, text: int = 16, **options: Any) -> Page:
+        context = browser.new_context(
+            **{"viewport": PHONE, "has_touch": True, "locale": "en-US", **options}
+        )
+        contexts.append(context)
+        context.route(f"{API_BASE}/**", api.handle)
+        if introduced:
+            context.add_init_script(INTRODUCED)
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        if text != 16:
+            sizes = {"standard": text, "fixed": text}
+            context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": sizes})
+        page.goto(f"{mobile_web_url}{path}")
+        return page
+
+    yield start
+    for context in contexts:
+        context.close()
+    assert errors == []
+    assert api.unexpected == []
+
+
+def statement(page: Page) -> Any:
+    return page.get_by_test_id("statement")
+
+
+def choose(page: Page, group: str, option: str) -> None:
+    page.get_by_role("radiogroup", name=group).get_by_role("radio", name=option).click()
+
+
+def overflow(page: Page) -> int:
+    return page.evaluate(
+        "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+    )
+
+
+def test_introduction_shows_the_idea_and_only_once(open_app: OpenApp) -> None:
+    page = open_app(introduced=False)
+    expect(page.get_by_role("heading", level=1)).to_have_text(
+        "A range can be wrong. Aurion shows how often."
+    )
+    expect(page.get_by_role("img", name="falls out of the range")).to_be_visible()
+    words = page.locator("body").inner_text().lower()
+    assert not re.search(r"account|guest|sign|password", words)
+
+    page.get_by_role("button", name="See the markets").click()
+    expect(page.get_by_role("heading", name="Markets")).to_be_visible()
+    page.reload()
+    expect(page.get_by_test_id("row-XMPL")).to_be_visible()
+    expect(page.get_by_text("A range can be wrong")).to_have_count(0)
+
+
+def test_tabs_show_ranges_from_one_request(open_app: OpenApp, api: FakeApi) -> None:
+    page = open_app()
+    row = page.get_by_test_id("row-XMPL")
+    expect(row).to_contain_text("$101 to $117")
+    expect(row).to_contain_text("$108.54")
+    expect(row).to_contain_text("88 of 100")
+    assert len(api.quoted) == 1
+    assert len(api.quoted[0]) <= 12
+
+    choose(page, "Suggested", "Crypto")
+    expect(page.get_by_test_id("row-XCN-USD")).to_contain_text("$2,240 to $3,690")
+
+    page.get_by_role("tab", name="Watchlist").click()
+    expect(page.get_by_role("heading", name="Your watchlist")).to_be_visible()
+    expect(page).to_have_url(re.compile(r"/watchlist$"))
+    page.get_by_role("tab", name="About").click()
+    expect(page.get_by_role("heading", name="How Aurion works")).to_be_visible()
+    expect(page).to_have_url(re.compile(r"/about$"))
+
+
+def test_search_opens_a_match_and_any_other_symbol(open_app: OpenApp, api: FakeApi) -> None:
+    page = open_app()
+    field = page.get_by_role("textbox", name="Search for a stock, fund or coin")
+    field.fill("trend")
+    expect(page.get_by_test_id("search-results")).to_contain_text("Nothing in the list")
+
+    field.fill("industries")
+    page.get_by_test_id("search-results").get_by_role("link", name="Example Industries").click()
+    expect(statement(page)).to_contain_text("Between $101 and $117")
+    expect(page).to_have_url(re.compile(r"/forecast/stock/XMPL$"))
+
+    page.go_back()
+    field.fill("xtrd")
+    page.get_by_role("link", name="Open XTRD as a stock or fund").click()
+    page.wait_for_url(re.compile(r"/forecast/stock/XTRD$"))
+    expect(page.get_by_role("heading", level=1)).to_contain_text("XTRD")
+    assert api.predictions[-1]["symbol"] == "XTRD"
+
+
+def test_forecast_leads_with_the_range_and_its_record(open_app: OpenApp, api: FakeApi) -> None:
+    page = open_app("/forecast/stock/XMPL")
+    expect(statement(page)).to_contain_text("Between $101 and $117")
+    expect(statement(page)).to_contain_text("4 February")
+    expect(page.get_by_test_id("held")).to_contain_text("88 of 100")
+    expect(page.get_by_test_id("tally")).to_be_visible()
+    assert api.quoted == [], "the markets under a linked forecast have to wait"
+    assert api.predictions == [
+        {
+            "symbol": "XMPL",
+            "asset_type": "stock",
+            "horizon": 30,
+            "engine": "stat",
+            "display_currency": "NATIVE",
+        }
+    ]
+    for part in ("drivers", "similar", "comparison", "table", "sources"):
+        expect(page.get_by_test_id(part)).to_have_count(1)
+
+    choose(page, "Trading days ahead", "7 trading days ahead")
+    expect(page).to_have_url(re.compile(r"\?days=7$"))
+    expect(statement(page)).to_contain_text("31 December")
+    assert api.predictions[-1]["horizon"] == 7
+
+
+def test_chart_reads_one_day_by_drag_tap_and_keys(open_app: OpenApp) -> None:
+    page = open_app("/forecast/stock/XMPL")
+    reader = page.get_by_role("slider", name="Price chart, one day at a time")
+    expect(reader).to_be_attached()
+    reader.scroll_into_view_if_needed()
+    readout = page.get_by_test_id("readout")
+    expect(readout).to_contain_text("Drag across the chart")
+
+    before = reader.bounding_box()
+    reader.focus()
+    page.keyboard.press("End")
+    expect(readout).to_contain_text("30 trading days ahead")
+    assert reader.bounding_box() == before, "the chart stays put while someone reads it"
+    expect(readout).to_contain_text("Range $101 to $117")
+    page.keyboard.press("ArrowLeft")
+    expect(readout).to_contain_text("29 trading days ahead")
+    assert reader.get_attribute("aria-valuenow") == "29"
+
+    box = reader.bounding_box()
+    assert box is not None
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(box["x"] + box["width"] * 0.6, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.3, y, steps=8)
+    page.mouse.up()
+    expect(readout).to_contain_text("Closed at $")
+    assert int(reader.get_attribute("aria-valuenow") or "1") < 0
+
+
+@pytest.mark.parametrize("width", [320, 360, 375, 430, 820])
+@pytest.mark.parametrize("asset", ["stock/XPNC.L", "crypto/XCN-USD?days=7", "stock/XNEW"])
+def test_statement_never_breaks_inside_a_price_or_a_word(
+    open_app: OpenApp, asset: str, width: int
+) -> None:
+    page = open_app(f"/forecast/{asset}", viewport={"width": width, "height": 800})
+    expect(statement(page)).to_be_visible()
+    lines = statement(page).evaluate(
+        """(heading) => {
+            const letters = document.createRange();
+            const text = heading.firstChild;
+            const tops = new Map();
+            [...text.data].forEach((letter, index) => {
+                letters.setStart(text, index);
+                letters.setEnd(text, index + 1);
+                const top = Math.round(letters.getBoundingClientRect().top);
+                tops.set(top, (tops.get(top) ?? "") + letter);
+            });
+            return [...tops.values()].map((line) => line.replaceAll("\\u00a0", " ").trim());
+        }"""
+    )
+    assert all(re.match(r"(Between|and|on) ", line) for line in lines), lines
+    assert overflow(page) == 0
+
+
+def test_similar_periods_that_fail_their_check_are_explained(
+    open_app: OpenApp, api: FakeApi
+) -> None:
+    page = open_app("/forecast/stock/XWLD")
+    page.get_by_test_id("open-settings").click()
+    choice = page.get_by_test_id("sheet").get_by_role("radio", name=re.compile("similar", re.I))
+    choice.first.click()
+    # The sheet listens to Escape once it has faded in, and only then calls itself a dialog.
+    expect(page.get_by_role("dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.get_by_test_id("sheet")).to_have_count(0)
+
+    expect(page).to_have_url(re.compile(r"\?midpoint=similar$"))
+    assert api.predictions[-1]["engine"] == "ml"
+    note = page.get_by_test_id("fallback")
+    expect(note).to_be_visible()
+    assert re.search(r"\d", note.inner_text()), "the explanation has to name its numbers"
+
+
+def test_similar_period_can_be_laid_over_the_chart(open_app: OpenApp) -> None:
+    page = open_app("/forecast/stock/XMPL")
+    page.get_by_test_id("similar").get_by_role("radio").first.click()
+    expect(page.get_by_test_id("plate")).to_contain_text("The period that ended on")
+
+
+def test_saved_forecast_shows_when_the_server_is_gone(open_app: OpenApp, api: FakeApi) -> None:
+    page = open_app("/forecast/stock/XMPL")
+    expect(statement(page)).to_contain_text("Between $101 and $117")
+
+    api.is_down = True
+    page.reload()
+    expect(statement(page)).to_contain_text("Between $101 and $117")
+    failure = page.get_by_test_id("failure")
+    expect(failure).to_contain_text("Aurion cannot be reached")
+    expect(failure).to_contain_text("Below is the forecast that was made on 22 December 2026")
+
+    api.is_down = False
+    failure.get_by_role("button", name="Try again").click()
+    expect(failure).to_have_count(0)
+
+
+def test_without_a_saved_copy_nothing_is_invented(open_app: OpenApp, api: FakeApi) -> None:
+    api.is_down = True
+    page = open_app("/forecast/stock/XWLD")
+    expect(page.get_by_test_id("failure")).to_contain_text("Aurion cannot be reached")
+    expect(statement(page)).to_have_count(0)
+    assert "$" not in page.get_by_test_id("forecast").inner_text()
+
+    api.is_down = False
+    page.get_by_test_id("failure").get_by_role("button", name="Try again").click()
+    expect(statement(page)).to_contain_text("Between $96 and $141")
+
+
+def test_a_damaged_answer_is_refused(open_app: OpenApp, api: FakeApi) -> None:
+    api.is_damaged = True
+    page = open_app("/forecast/stock/XMPL")
+    expect(page.get_by_test_id("failure")).to_contain_text("The answer could not be read")
+    expect(statement(page)).to_have_count(0)
+
+
+def test_offline_markets_keep_their_saved_rows(open_app: OpenApp, api: FakeApi) -> None:
+    page = open_app()
+    expect(page.get_by_test_id("row-XMPL")).to_contain_text("$101 to $117")
+    api.is_down = True
+    page.reload()
+    expect(page.get_by_test_id("row-XMPL")).to_contain_text("$101 to $117")
+    expect(page.get_by_test_id("failure")).to_contain_text("These rows were saved on")
+
+
+def test_watchlist_survives_a_reload_and_undo(open_app: OpenApp) -> None:
+    page = open_app()
+    page.get_by_role("button", name="Add Example Industries to your watchlist").click()
+    page.get_by_role("tab", name="Watchlist").click()
+    watchlist = page.get_by_test_id("watchlist")
+    expect(watchlist.get_by_test_id("row-XMPL")).to_be_visible()
+    page.reload()
+    expect(watchlist.get_by_test_id("row-XMPL")).to_contain_text("$101 to $117")
+
+    watchlist.get_by_role("button", name="Remove Example Industries").click()
+    expect(watchlist.get_by_test_id("row-XMPL")).to_have_count(0)
+    page.get_by_role("button", name="Undo").click()
+    expect(watchlist.get_by_test_id("row-XMPL")).to_be_visible()
+
+
+def test_a_watchlist_of_the_previous_version_is_kept(open_app: OpenApp) -> None:
+    page = open_app()
+    old = [{"symbol": "XMPL", "name": "Example", "assetType": "stock", "addedAt": "2026-09-08"}]
+    page.evaluate("items => localStorage.setItem('watchlist-v1', items)", json.dumps(old))
+    page.goto(page.url.rstrip("/") + "/watchlist")
+    expect(page.get_by_test_id("watchlist").get_by_test_id("row-XMPL")).to_be_visible()
+
+
+def test_deep_link_reload_and_back(open_app: OpenApp, api: FakeApi) -> None:
+    page = open_app("/forecast/stock/xmpl?days=14&currency=EUR", introduced=False)
+    expect(statement(page)).to_be_visible()
+    assert api.predictions[-1] == {
+        "symbol": "XMPL",
+        "asset_type": "stock",
+        "horizon": 14,
+        "engine": "stat",
+        "display_currency": "EUR",
+    }
+    page.reload()
+    expect(statement(page)).to_be_visible()
+    page.get_by_role("link", name=re.compile("back", re.I)).click()
+    expect(page.get_by_role("heading", name="Markets")).to_be_visible()
+
+
+@pytest.mark.parametrize("path", ["/forecast/bond/XMPL", "/forecast/stock/%3Cb%3E", "/nowhere"])
+def test_a_link_that_makes_no_sense_opens_the_markets(
+    open_app: OpenApp, api: FakeApi, path: str
+) -> None:
+    page = open_app(path)
+    expect(page.get_by_role("heading", name="Markets")).to_be_visible()
+    assert api.predictions == []
+
+
+def test_unknown_symbol_is_explained(open_app: OpenApp) -> None:
+    page = open_app("/forecast/stock/NOPE")
+    expect(page.get_by_test_id("failure")).to_contain_text("No prices found for NOPE")
+
+
+def test_dark_theme_follows_the_phone_and_the_setting(open_app: OpenApp) -> None:
+    page = open_app("/about", color_scheme="dark")
+    background = "() => getComputedStyle(document.querySelector('[data-testid=about]'))"
+    background += ".backgroundColor"
+    page.wait_for_selector("[data-testid=about]")
+    assert page.evaluate(background) == "rgb(25, 20, 23)"
+    choose(page, "Appearance", "Light")
+    page.wait_for_function(f"({background})() === 'rgb(230, 235, 232)'")
+    page.reload()
+    page.wait_for_function(
+        f"document.querySelector('[data-testid=about]') && ({background})() === 'rgb(230, 235, 232)'"
+    )
+
+
+@pytest.mark.parametrize("path", ["/", "/about", "/forecast/stock/XMPL"])
+def test_large_text_stays_on_the_screen(open_app: OpenApp, path: str) -> None:
+    page = open_app(path, text=32)
+    heading = page.get_by_role("heading", level=1).first
+    expect(heading).to_be_visible()
+    page.wait_for_load_state("networkidle")
+    size = page.get_by_role("tab", name="Markets") if path != "/forecast/stock/XMPL" else heading
+    assert size.count() == 1
+    paragraph = "() => Math.max(...[...document.querySelectorAll('[dir=auto]')].map((element) =>"
+    paragraph += " parseFloat(getComputedStyle(element).fontSize)))"
+    assert page.evaluate(paragraph) >= 40
+    assert overflow(page) <= 0
+
+
+@pytest.mark.parametrize("width", [320, 375, 820])
+def test_nothing_sticks_out_sideways(open_app: OpenApp, width: int) -> None:
+    page = open_app("/forecast/stock/XMPL", viewport={"width": width, "height": 800})
+    expect(statement(page)).to_be_visible()
+    assert overflow(page) <= 0

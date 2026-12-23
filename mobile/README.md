@@ -1,48 +1,72 @@
-# Aurion Mobile
+# Aurion for phones
 
-Expo/React Native client for Aurion. The mobile app talks to the FastAPI backend through a small typed API client and falls back to clearly labeled demo data when the live API is unavailable.
-
-## Included
-- Guest flow without fake authentication
-- Home screen with API-first highlights, symbol search, and asset navigation
-- Asset detail view with the expected price, a facts list, an SVG price chart (touch to read a day) with a table view, the backtest, the analog explanation, and a clearly marked demo fallback note
-- Local watchlist persistence
-- Light and dark themes that follow the system setting
-- Separated API client, service layer, auth state, and storage abstraction
-
-## Design
-The app uses the same look as the web app in `frontend/`: warm grays, hairline rules instead of cards, IBM Plex Sans and Mono, and one orange accent kept for the forecast. Colors live in `src/theme/theme.ts` and mirror the tokens in `frontend/styles.css`, so change both together. Components get themed styles through `makeStyles`, which builds one `StyleSheet` per color scheme.
+The Expo app of Aurion (Expo 58, React Native 0.88, TypeScript). It shows how far a price could move, and on how many past days a range like that held. It says the same as the web app in `frontend/`, in the same words and with the same figure. The view in three dimensions and the browser for past tests stay on the web.
 
 ## Run
-1. `cd mobile`
-2. `npm ci`
-3. `npm run typecheck`
-4. `npm run start`
-
-Run `npm test` for request handling, cancellation, demo consistency, watchlist validation and ordered writes. `npx expo export --platform web` checks the compiled client; native Android/iOS builds need their platform toolchains.
-
-Use `EXPO_PUBLIC_API_BASE_URL` for any non-local build. In local development, the app falls back to `http://127.0.0.1:8000`.
-
-On a physical phone, use the development machine's reachable LAN address. For an Android emulator, use `http://10.0.2.2:8000`. The API must bind to an interface reachable from that device. Expo web also needs its origin in backend `CORS_ALLOW_ORIGINS`.
 
 ```bash
+cd mobile
+npm ci
 EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 npm run start
 ```
 
-## Structure
-- `src/api`: HTTP client and API contract types
-- `src/services`: API-first data loading with explicit demo fallback handling
-- `src/context`: onboarding and watchlist state
-- `src/screens`: welcome, home, detail, splash, and watchlist views
-- `src/components`: reusable mobile UI blocks
-- `src/theme`: light and dark color tokens, fonts, spacing, and the `useTheme`/`makeStyles` hooks
-- `src/utils`: price, percent, and date formatting shared by the screens
-- `src/storage`: local storage abstraction
+`EXPO_PUBLIC_API_BASE_URL` is the address of the Aurion backend. In development it defaults to `http://127.0.0.1:8000`. A release build without it says that the address is missing.
 
-## Notes
-- Demo data is a fallback path, not a production data source.
-- Loading hides previous/demo price cards until the current request completes. Changing forecast settings aborts the previous request. Predictions allow up to 90 seconds across backend stages; list requests allow 15 seconds. Both budgets include reading the response body.
-- Demo responses preserve the requested symbol and horizon and explicitly keep USD when live FX is unavailable.
-- Watchlists use symbol plus market as identity, cap at 100 entries, validate saved data and serialize writes. Storage failures leave session state usable and display a message.
-- Dependency updates remain within the existing Expo 54 stack. See [the audit](../docs/ENGINEERING_AUDIT.md) for unresolved upstream advisories.
-- Predictions are probabilistic estimates and not financial advice.
+- On a real phone, use the address of your computer on the local network. The backend has to listen on that address.
+- In the Android emulator, use `http://10.0.2.2:8000`.
+- In a browser, add the address of the Expo page to `CORS_ALLOW_ORIGINS` of the backend.
+
+## Check
+
+```bash
+npm run typecheck
+npm test
+```
+
+`npm test` runs the modules without a phone or a bundler: requests, the contract, storage, links, words and the geometry of the figures. Where the web app has the same rule, the test compares the two on `tests/fixtures/api`, so a change to a sentence or a tone in one app fails here until the other follows.
+
+The clicks through the app run against a web export, from the root of the repository:
+
+```bash
+(cd mobile && EXPO_PUBLIC_API_BASE_URL=http://api.aurion.test npx expo export --platform web --output-dir ../build/mobile-web)
+MOBILE_WEB_EXPORT_DIR=build/mobile-web python -m pytest tests/test_mobile_web_smoke.py -q
+```
+
+The export has one HTML page. A server for it has to answer every path that is not a file with `index.html`, or a reload of `/forecast/stock/AAPL` finds nothing.
+
+## Structure
+
+- `App.tsx`: fonts, splash screen, providers and navigation.
+- `src/api`: the client, the contract as types, the checks that refuse a malformed answer, and `ApiError`.
+- `src/figure`: where everything in a figure goes. Pure functions: prices in, coordinates out.
+- `src/components`: what is on the screen. `plate/` is the large figure, `forecast/` the parts of the forecast screen.
+- `src/screens`: `HomeScreen` is Markets, `AssetDetailScreen` is Forecast and `WelcomeScreen` is the introduction.
+- `src/navigation`: the screens, and the only place where links are read and written.
+- `src/services/marketService.ts`: what is in memory, what is saved and what has to be asked for.
+- `src/storage`: watchlist, saved forecasts, saved rows and settings.
+- `src/utils/words.ts`, `format.ts` and `failures.ts`: every sentence and number that the web app also has.
+- `src/theme`: `tokens.ts` is generated from `design/tokens.json` by `scripts/build_tokens.py`. Do not edit it.
+- `src/intro/replay.ts`: the range of 19 February 2020 that the introduction shows, copied from the opening of the web app. A test compares the two.
+- `assets/render_icons.py`: draws the icons and splash images from the symbol in `src/components/Brand.tsx`.
+
+## Links
+
+`aurion://forecast/stock/AAPL?days=14&midpoint=similar&currency=EUR` opens a forecast. `aurion://watchlist` and `aurion://about` open those tabs. In the web export the same paths follow the domain. A symbol, a number of days or a currency that Aurion does not know never reaches the server: the setting falls back to the usual one, and a link without a usable asset opens the markets.
+
+Shared links go to the web app, so that they also open for someone without this app.
+
+## Without a connection
+
+- No price is ever made up. The app shows a saved answer with the date it was made, or says what failed and offers to try again.
+- The last 12 forecasts are saved for exactly the settings they were made with. The one that was opened longest ago makes room first. They show at once and are refreshed behind.
+- The last 60 market rows are saved too, for Markets and the watchlist.
+- When the connection comes back, what failed is asked for again.
+- The watchlist holds 100 assets and is only on the phone. Lists from earlier versions stay readable. If the list cannot be read, the app says so and does not write over it.
+- About has a button that deletes the saved forecasts and rows. It leaves the watchlist alone.
+
+## Limits
+
+- Native builds were not made or run for this version, on a phone or in a simulator. The JavaScript for Android and iOS compiles, and the app was tested as a web export in Chromium. Haptics, the splash screen, the adaptive icon, VoiceOver, TalkBack and the back gesture still need a check on real phones.
+- `npx expo-doctor` passes 19 of its 20 checks. The last one asks for newer releases within Expo 58, among them React Native 0.88.2; take those with `npx expo install --check` and test again.
+- `npm audit` lists advisories in the build tools of Expo that cannot be fixed without leaving this SDK.
+- An estimate from past prices, not financial advice.

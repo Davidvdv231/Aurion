@@ -1,33 +1,35 @@
 import React from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 
+import { Copy } from "@/components/Copy";
 import { makeStyles } from "@/theme/theme";
 
-// Text tabs under a hairline; the active tab carries a rule on top instead of a tinted icon.
+const MAX_TAB_TEXT_SCALE = 1.5;
+
+/** Words under a rule. The open tab carries the heavy line that every choice in the app uses. */
 export function TabBar({ state, descriptors, navigation, insets }: BottomTabBarProps) {
   const styles = useStyles();
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 8) }]} accessibilityRole="tablist">
+    <View role="tablist" style={[styles.bar, { paddingBottom: insets.bottom }]}>
       {state.routes.map((route, index) => {
-        const focused = state.index === index;
-        const { options } = descriptors[route.key];
-        const label = typeof options.title === "string" ? options.title : route.name;
-        const onPress = () => {
+        const isOpen = state.index === index;
+        const { title } = descriptors[route.key].options;
+        const open = () => {
           const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
-          if (!focused && !event.defaultPrevented) {
-            navigation.navigate(route.name, route.params);
-          }
+          if (!isOpen && !event.defaultPrevented) navigation.navigate(route.name, route.params);
         };
         return (
           <Pressable
             key={route.key}
-            onPress={onPress}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: focused }}
-            style={({ pressed }) => [styles.tab, focused && styles.tabActive, pressed && styles.pressed]}
+            role="tab"
+            aria-selected={isOpen}
+            onPress={open}
+            style={({ pressed }) => [styles.tab, isOpen && styles.open, pressed && styles.pressed]}
           >
-            <Text style={[styles.label, focused && styles.labelActive]}>{label}</Text>
+            <Copy size="small" strong={isOpen} tone={isOpen ? "ink" : "ink2"} most={MAX_TAB_TEXT_SCALE} numberOfLines={1}>
+              {title ?? route.name}
+            </Copy>
           </Pressable>
         );
       })}
@@ -38,32 +40,25 @@ export function TabBar({ state, descriptors, navigation, insets }: BottomTabBarP
 const useStyles = makeStyles((theme) => ({
   bar: {
     flexDirection: "row",
-    gap: theme.space.xl,
-    paddingHorizontal: theme.gutter,
+    justifyContent: "center",
     borderTopWidth: 1,
-    borderTopColor: theme.colors.grid,
-    backgroundColor: theme.colors.surface,
+    borderTopColor: theme.colors.rule,
+    backgroundColor: theme.colors.page,
   },
   tab: {
-    minHeight: 48,
+    flex: 1,
+    maxWidth: 200,
+    minHeight: 52,
+    alignItems: "center",
     justifyContent: "center",
-    borderTopWidth: 2,
-    borderTopColor: "transparent",
     marginTop: -1,
+    borderTopWidth: 3,
+    borderTopColor: "transparent",
   },
-  tabActive: {
+  open: {
     borderTopColor: theme.colors.ink,
   },
   pressed: {
     opacity: 0.6,
-  },
-  label: {
-    ...theme.text.small,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink3,
-  },
-  labelActive: {
-    fontFamily: theme.fonts.sansMedium,
-    color: theme.colors.ink,
   },
 }));

@@ -1,6 +1,8 @@
 import React, { Component, type ErrorInfo, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { View } from "react-native";
 
+import { Button } from "@/components/Button";
+import { Copy, Heading } from "@/components/Copy";
 import { makeStyles } from "@/theme/theme";
 
 interface Props {
@@ -8,79 +10,45 @@ interface Props {
 }
 
 interface State {
-  hasError: boolean;
-  error: Error | null;
+  hasFailed: boolean;
 }
 
+/** The last net. React has no hook for this, so it is the one class in the app. */
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { hasError: false, error: null };
+  state: State = { hasFailed: false };
 
-  static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, error };
+  static getDerivedStateFromError(): State {
+    return { hasFailed: true };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("ErrorBoundary caught:", error, info.componentStack);
+    console.error("Aurion stopped drawing:", error, info.componentStack);
   }
 
-  private handleReset = () => {
-    this.setState({ hasError: false, error: null });
-  };
-
   render() {
-    if (this.state.hasError) {
-      return <ErrorFallback message={this.state.error?.message ?? "Unknown error"} onReset={this.handleReset} />;
-    }
-    return this.props.children;
+    return this.state.hasFailed
+      ? <Stopped onRetry={() => this.setState({ hasFailed: false })} />
+      : this.props.children;
   }
 }
 
-function ErrorFallback({ message, onReset }: { message: string; onReset: () => void }) {
+function Stopped({ onRetry }: { onRetry: () => void }) {
   const styles = useStyles();
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Aurion hit an unexpected error</Text>
-      <Text style={styles.message}>{message}</Text>
-      <Pressable onPress={onReset} accessibilityRole="button" style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
-        <Text style={styles.buttonText}>Try again</Text>
-      </Pressable>
+    <View style={styles.screen}>
+      <Heading level={1}>Aurion stopped</Heading>
+      <Copy tone="ink2">Something in the app went wrong. Your watchlist and saved forecasts are still on this device.</Copy>
+      <Button label="Open Aurion again" kind="solid" onPress={onRetry} />
     </View>
   );
 }
 
 const useStyles = makeStyles((theme) => ({
-  container: {
+  screen: {
     flex: 1,
     justifyContent: "center",
-    padding: 32,
-    gap: theme.space.md,
-    backgroundColor: theme.colors.surface,
-  },
-  title: {
-    ...theme.text.lead,
-    fontFamily: theme.fonts.sansSemiBold,
-    color: theme.colors.ink,
-  },
-  message: {
-    ...theme.text.small,
-    fontFamily: theme.fonts.mono,
-    color: theme.colors.ink2,
-  },
-  button: {
-    alignSelf: "flex-start",
-    marginTop: theme.space.md,
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: 22,
-    borderRadius: theme.radius,
-    backgroundColor: theme.colors.buttonBg,
-  },
-  pressed: {
-    opacity: 0.85,
-  },
-  buttonText: {
-    ...theme.text.body,
-    fontFamily: theme.fonts.sansSemiBold,
-    color: theme.colors.buttonFg,
+    gap: theme.space.lg,
+    padding: theme.space.xxl,
+    backgroundColor: theme.colors.page,
   },
 }));

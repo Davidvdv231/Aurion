@@ -1,46 +1,33 @@
 import React from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AurionSymbol, Wordmark } from "@/components/Brand";
+import { useLayout } from "@/hooks/useLayout";
 import { makeStyles } from "@/theme/theme";
 
-// The wordmark row at the top of each tab, closed off by a hairline like the web masthead.
-export function Masthead({ action }: { action?: React.ReactNode }) {
+/** Symbol and name at the top of a tab, with room for what stays in view under it. */
+export function Masthead({ children }: { children?: React.ReactNode }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const { gutter } = useLayout();
   return (
-    <View style={[styles.masthead, { paddingTop: insets.top + 14 }]}>
-      <Text style={styles.wordmark} accessibilityRole="header">
-        Aurion
-      </Text>
-      <Text style={styles.tagline} numberOfLines={1}>
-        Price forecasts with honest ranges
-      </Text>
-      {action}
+    <View style={{ paddingTop: insets.top, paddingHorizontal: gutter }}>
+      <View style={styles.brand} role="img" aria-label="Aurion">
+        <AurionSymbol size={22} />
+        <Wordmark height={20} />
+      </View>
+      {children}
     </View>
   );
 }
 
 const useStyles = makeStyles((theme) => ({
-  masthead: {
+  brand: {
     flexDirection: "row",
-    alignItems: "baseline",
-    gap: theme.space.lg,
-    paddingBottom: theme.space.md,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.grid,
-  },
-  wordmark: {
-    fontSize: 18,
-    lineHeight: 24,
-    fontFamily: theme.fonts.sansSemiBold,
-    color: theme.colors.ink,
-    letterSpacing: -0.2,
-  },
-  tagline: {
-    ...theme.text.small,
-    flex: 1,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink3,
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 9,
+    minHeight: theme.target,
   },
 }));

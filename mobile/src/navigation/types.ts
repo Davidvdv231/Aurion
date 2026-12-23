@@ -1,12 +1,16 @@
-import type { AssetType, ForecastEngine } from "@/api/types";
+import type { NavigatorScreenParams } from "@react-navigation/native";
 
-export type RootStackParamList = {
-  Welcome: undefined;
-  Main: undefined;
-  AssetDetail: { symbol: string; assetType: AssetType; name?: string; engine?: ForecastEngine };
+import type { ForecastParams } from "@/navigation/links";
+
+export type TabParamList = {
+  Markets: undefined;
+  Watchlist: undefined;
+  About: undefined;
 };
 
-export type MainTabParamList = {
-  Home: undefined;
-  Watchlist: undefined;
+export type RootStackParamList = {
+  Intro: undefined;
+  Tabs: NavigatorScreenParams<TabParamList> | undefined;
+  /** `name` is only what to call it until the forecast arrives. */
+  Forecast: ForecastParams & { name?: string };
 };

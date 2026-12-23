@@ -1,98 +1,90 @@
-// Aurion reads like a research note: warm grays, hairline rules, and one accent kept for the forecast.
-// The palette mirrors frontend/styles.css so the web app and the mobile app look like one product.
-import { Platform, StyleSheet, useColorScheme } from "react-native";
+// Colours, type and spacing come from design/tokens.json, which the web app reads as well.
+import { createContext, useContext } from "react";
+import { Platform, StyleSheet } from "react-native";
+
+import { tokens } from "@/theme/tokens";
 
 export type Scheme = "light" | "dark";
+export type ThemeColors = Record<keyof typeof tokens.color.light, string>;
 
-const light = {
-  surface: "#fcfcfb",
-  hover: "#f0efec",
-  ink: "#0b0b0b",
-  ink2: "#52514e",
-  ink3: "#6f6d68",
-  grid: "#e1e0d9",
-  rule: "#c3c2b7",
-  up: "#006300",
-  down: "#d03b3b",
-  warning: "#fab219",
-  warningWash: "rgba(250, 178, 25, 0.12)",
-  errorWash: "rgba(208, 59, 59, 0.08)",
-  buttonBg: "#0b0b0b",
-  buttonFg: "#fcfcfb",
-  accent: "#eb6834",
-  chartHistory: "#6f6d68",
-  chartForecast: "#eb6834",
-  chartBand: "rgba(235, 104, 52, 0.1)",
-};
-
-const dark: typeof light = {
-  surface: "#1a1a19",
-  hover: "#242422",
-  ink: "#f0efec",
-  ink2: "#c3c2b7",
-  ink3: "#8f8d86",
-  grid: "#2c2c2a",
-  rule: "#383835",
-  up: "#0ca30c",
-  down: "#e66767",
-  warning: "#fab219",
-  warningWash: "rgba(250, 178, 25, 0.1)",
-  errorWash: "rgba(230, 103, 103, 0.1)",
-  buttonBg: "#f0efec",
-  buttonFg: "#1a1a19",
-  accent: "#d95926",
-  chartHistory: "#8f8d86",
-  chartForecast: "#d95926",
-  chartBand: "rgba(217, 89, 38, 0.12)",
-};
-
-export type ThemeColors = typeof light;
-
-// Each weight is its own family so Android never synthesizes bold on top of a custom font.
-// The web build gets a system fallback in case the font files fail to load.
-function family(name: string, fallback: string) {
+// Each weight is its own family, so Android never draws a fake bold. The web export gets a system
+// font behind it in case the font files do not load.
+function family(name: string, fallback: string): string {
   return Platform.OS === "web" ? `${name}, ${fallback}` : name;
 }
 
-const SANS_FALLBACK = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-const MONO_FALLBACK = 'ui-monospace, "SFMono-Regular", Menlo, monospace';
-
 export const fonts = {
-  sans: family("IBMPlexSans_400Regular", SANS_FALLBACK),
-  sansMedium: family("IBMPlexSans_500Medium", SANS_FALLBACK),
-  sansSemiBold: family("IBMPlexSans_600SemiBold", SANS_FALLBACK),
-  mono: family("IBMPlexMono_400Regular", MONO_FALLBACK),
-  monoMedium: family("IBMPlexMono_500Medium", MONO_FALLBACK),
+  /** Aurion's own estimates, and nothing else. */
+  estimate: family("AveriaSerifLibre_300Light", "Georgia, serif"),
+  /** Measured numbers and the interface. */
+  measured: family("Overpass_400Regular", 'system-ui, "Segoe UI", sans-serif'),
+  strong: family("Overpass_600SemiBold", 'system-ui, "Segoe UI", sans-serif'),
 };
+
+const DEFAULT_ROOT_SIZE = 16;
+const MAX_WEB_SCALE = 2;
+
+/**
+ * How much larger the reader wants text in the browser. Phones scale text themselves, but the web
+ * export writes sizes in pixels, which would ignore the setting.
+ */
+function browserTextScale(): number {
+  if (Platform.OS !== "web" || typeof document === "undefined") return 1;
+  const size = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return Number.isFinite(size) ? Math.min(MAX_WEB_SCALE, Math.max(1, size / DEFAULT_ROOT_SIZE)) : 1;
+}
+
+export const WEB_TEXT_SCALE = browserTextScale();
+
+const textSize = ({ size, line }: { size: number; line: number }) => ({
+  fontSize: size * WEB_TEXT_SCALE,
+  lineHeight: line * WEB_TEXT_SCALE,
+});
 
 const shared = {
   fonts,
-  space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 40 },
-  gutter: 20,
-  radius: 2,
-  hairline: StyleSheet.hairlineWidth,
+  space: {
+    xs: tokens.space[1],
+    sm: tokens.space[2],
+    md: tokens.space[3],
+    lg: tokens.space[4],
+    xl: tokens.space[5],
+    xxl: tokens.space[6],
+    section: tokens.space[7],
+  },
+  radius: tokens.size.radius,
+  /** 48 on Android, 44 elsewhere: what each platform asks for. */
+  target: Platform.OS === "android" ? 48 : tokens.size.target,
+  /** Overpass sits high in its line. This much padding on top centres it in a control. */
+  lift: 3,
   text: {
-    fine: { fontSize: 13, lineHeight: 18 },
-    small: { fontSize: 14, lineHeight: 20 },
-    body: { fontSize: 16, lineHeight: 24 },
-    lead: { fontSize: 18, lineHeight: 26 },
+    fine: textSize(tokens.text.fine),
+    small: textSize(tokens.text.small),
+    body: textSize(tokens.text.body),
+    lead: textSize(tokens.text.lead),
+    title: textSize(tokens.text.title),
+    figure: textSize(tokens.text.figure),
   },
 };
 
+export type TextSize = keyof typeof shared.text;
+
 export const themes = {
-  light: { scheme: "light" as Scheme, colors: light, ...shared },
-  dark: { scheme: "dark" as Scheme, colors: dark, ...shared },
+  light: { scheme: "light" as Scheme, colors: tokens.color.light as ThemeColors, ...shared },
+  dark: { scheme: "dark" as Scheme, colors: tokens.color.dark as ThemeColors, ...shared },
 };
 
 export type Theme = typeof themes.light;
 
+export const SchemeContext = createContext<Scheme>("light");
+
 export function useTheme(): Theme {
-  return useColorScheme() === "dark" ? themes.dark : themes.light;
+  return themes[useContext(SchemeContext)];
 }
 
 type NamedStyles = Parameters<typeof StyleSheet.create>[0];
 
-// Styles are built once per color scheme and cached, so components keep the StyleSheet pattern.
+/** Styles are built once per colour scheme, so components can use them like a plain StyleSheet. */
 export function makeStyles<S extends NamedStyles>(factory: (theme: Theme) => S) {
   const cache: Partial<Record<Scheme, Readonly<S>>> = {};
   return function useStyles(): Readonly<S> {

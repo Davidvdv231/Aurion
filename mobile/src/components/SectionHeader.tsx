@@ -1,48 +1,34 @@
 import React from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 
+import { Copy, Heading } from "@/components/Copy";
+import { useLayout } from "@/hooks/useLayout";
 import { makeStyles } from "@/theme/theme";
 
-interface SectionHeaderProps {
+interface SectionProps {
   title: string;
-  subtitle?: string;
-  action?: React.ReactNode;
+  /** What the section says before it shows anything, one string per paragraph. */
+  texts?: readonly string[];
+  children?: React.ReactNode;
+  testID?: string;
 }
 
-export function SectionHeader({ title, subtitle, action }: SectionHeaderProps) {
+/** One part of a screen: a heading, what it says, then what it shows. */
+export function Section({ title, texts = [], children, testID }: SectionProps) {
   const styles = useStyles();
+  const { gutter } = useLayout();
   return (
-    <View style={styles.row}>
-      <View style={styles.textWrap}>
-        <Text style={styles.title} accessibilityRole="header">
-          {title}
-        </Text>
-        {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
-      </View>
-      {action}
+    <View style={[styles.section, { paddingHorizontal: gutter }]} testID={testID}>
+      <Heading>{title}</Heading>
+      {texts.map((text) => <Copy key={text} tone="ink2">{text}</Copy>)}
+      {children}
     </View>
   );
 }
 
 const useStyles = makeStyles((theme) => ({
-  row: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-end",
+  section: {
     gap: theme.space.md,
-  },
-  textWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  title: {
-    ...theme.text.small,
-    fontFamily: theme.fonts.sansSemiBold,
-    color: theme.colors.ink,
-  },
-  subtitle: {
-    ...theme.text.fine,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink3,
+    paddingTop: theme.space.section,
   },
 }));
