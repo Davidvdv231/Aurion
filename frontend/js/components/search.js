@@ -64,6 +64,8 @@ class SearchBox {
     form.addEventListener("submit", (event) => this.#submit(event));
     this.#input.addEventListener("input", () => this.#typed());
     this.#input.addEventListener("keydown", (event) => this.#key(event));
+    // An answer that comes after the reader went elsewhere must not take them along.
+    window.addEventListener("hashchange", () => this.#submission?.abort());
     // A press on an option must not take focus from the field, or the list closes before the click.
     this.#list.addEventListener("pointerdown", (event) => event.preventDefault());
     form.addEventListener("focusout", (event) => {
@@ -76,13 +78,17 @@ class SearchBox {
     clearTimeout(this.#timer);
     this.#lookup?.abort();
     this.#list.hidden = true;
-    this.#hint.hidden = true;
-    // It also describes the field, so a passing failure must not stay in it.
-    this.#hint.textContent = HINT;
+    this.#clearHint();
     this.#options = [];
     this.#active = -1;
     this.#input.setAttribute("aria-expanded", "false");
     this.#input.removeAttribute("aria-activedescendant");
+  }
+
+  #clearHint() {
+    this.#hint.hidden = true;
+    // Also while hidden it describes the field, so a passing failure must not stay in it.
+    this.#hint.textContent = HINT;
   }
 
   #open(asset) {
@@ -135,7 +141,7 @@ class SearchBox {
     clearTimeout(this.#timer);
     this.#lookup?.abort();
     this.#submission?.abort();
-    this.#hint.hidden = true;
+    this.#clearHint();
     const text = this.#input.value.trim();
     if (!text) {
       this.#close();

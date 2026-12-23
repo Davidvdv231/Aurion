@@ -12,8 +12,10 @@ export function mergeMatches(...lists) {
 /** A match or a suggestion of the API as the app names assets. */
 export const toAsset = (item) => ({ assetType: item.asset_type, symbol: item.symbol, name: item.name });
 
+/** "UNI", "UNI-USD" and "UNI7083-USD" are all Uniswap. */
 function isExact(item, text) {
-  return item.symbol === text || (item.asset_type === "crypto" && shownSymbol(item.symbol) === `${text}-USD`);
+  if (item.symbol === text) return true;
+  return item.asset_type === "crypto" && [text, `${text}-USD`].includes(shownSymbol(item.symbol));
 }
 
 /** "ing" names "ING Groep", but "f" does not name "Ferrari". */

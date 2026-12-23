@@ -31,7 +31,7 @@ function nameCell(asset, name, detail) {
 function rangeCell({ range, currency }) {
   const [low, high] = rangeEnds(range.lower, range.upper, currency);
   return h("div", { class: "cell-range" },
-    h("p", { class: "row-range" }, spoken("Range"), h("span", { class: "keep" }, `${low} to ${high}`)),
+    h("p", { class: "row-range" }, spoken("Range"), h("span", { class: "keep" }, `${low} to`), " ", h("span", { class: "keep" }, high)),
     h("p", { class: "sub" }, h("span", { class: "keep" }, `on ${day(range.until, range.until)},`), " ",
       h("span", { class: "keep" }, distance(range.lower_pct, range.upper_pct))));
 }

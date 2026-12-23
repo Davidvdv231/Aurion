@@ -35,12 +35,15 @@ function keep(answer) {
 }
 
 /**
- * One { quote } or { failure } per asset, in the same order. Throws when a request fails; what the
- * others bring is kept, so a second try asks only for what is missing.
+ * One { quote } or { failure } per asset, in the same order. Throws when a request fails, once the
+ * others are in: what they bring is kept, so a second try asks only for what is missing.
  */
 export async function loadResults(assets, signal) {
   const missing = assets.filter((asset) => !isFresh(results.get(assetKey(asset))));
-  await Promise.all(chunks(missing, MAX_QUOTES).map((part) => fetchQuotes(part, signal).then(keep)));
+  const parts = await Promise.allSettled(chunks(missing, MAX_QUOTES).map((part) => fetchQuotes(part, signal).then(keep)));
+  signal.throwIfAborted();
+  const failed = parts.find(({ status }) => status === "rejected");
+  if (failed) throw failed.reason;
   return assets.map((asset) => results.get(assetKey(asset)) ?? { failure: { code: "quote_unavailable", retryable: true } });
 }
 

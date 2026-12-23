@@ -20,7 +20,11 @@ const TIME_HEIGHT = 44;
 const PAPER_WIDTH = 720;
 const SHOW_RELIEF = "Show as a relief";
 const SHOW_FLAT = "Back to the flat map";
-const NO_RELIEF = "This browser cannot draw the relief. The flat map shows the same tests.";
+/** Why there is a flat map although the reader asked for a relief. */
+const WITHOUT_RELIEF = {
+  failed: "This browser cannot draw the relief. The flat map shows the same tests.",
+  stopped: "The browser stopped the relief. You can show it again.",
+};
 const IDLE_WAIT = 1500;
 const KEYS_ID = "past-tests-keys";
 const DAY_STEPS = { ArrowDown: 1, ArrowUp: -1 };
@@ -177,11 +181,15 @@ export function createPastTests(container, { history, name }) {
     show(test, day, true);
   }
 
-  function showMode(isRelief, hasFailed) {
+  /** `reason` is a key of WITHOUT_RELIEF when the reader did not ask for the flat map. */
+  function showMode(isRelief, reason = null) {
+    const hadFocus = axes === document.activeElement || parts.turns.contains(document.activeElement);
     parts.toggle.textContent = isRelief ? SHOW_FLAT : SHOW_RELIEF;
-    parts.toggle.classList.toggle("is-waiting", hasFailed);
+    parts.toggle.classList.toggle("is-waiting", reason === "failed");
+    // The controls of the relief go away with it.
+    if (hadFocus && !isRelief) parts.toggle.focus({ preventScroll: true });
     parts.root.classList.toggle("is-relief", isRelief);
-    parts.status.textContent = hasFailed ? NO_RELIEF : "";
+    parts.status.textContent = WITHOUT_RELIEF[reason] ?? "";
     for (const [attribute, value] of [["tabindex", "0"], ["role", "group"]]) {
       if (isRelief) axes.setAttribute(attribute, value);
       else axes.removeAttribute(attribute);

@@ -28,6 +28,15 @@ test("a coin whose Yahoo symbol carries a number opens by its short name too", (
   assert.deepEqual(typedChoices("uni", [uniswap]).map(({ assetType }) => assetType), ["stock"]);
 });
 
+test("a coin opens by the symbol the app shows for it", () => {
+  // Regression: Aurion shows UNI7083-USD as UNI-USD, and typing that opened a stock.
+  const uniswap = { symbol: "UNI7083-USD", name: "Uniswap", asset_type: "crypto", score: 20 };
+  for (const typed of ["UNI-USD", "uni-usd", "UNI7083-USD"]) {
+    assert.deepEqual(resolveText(typed, [uniswap]), { assetType: "crypto", symbol: "UNI7083-USD", name: "Uniswap" });
+    assert.deepEqual(typedChoices(typed, [uniswap]).map(({ assetType }) => assetType), ["stock"]);
+  }
+});
+
 test("Enter never opens a company that only looks similar", () => {
   assert.equal(symbolFor("F"), "F");
   assert.equal(symbolFor("f"), "F");

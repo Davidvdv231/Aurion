@@ -2,7 +2,7 @@
 
 import { fetchForecast } from "./api.js";
 import { askEarly, askOnce } from "./early.js";
-import { forecastKey, rememberAsset, saveForecast } from "./library.js";
+import { forecastKey, rememberAsset, savedForecast, saveForecast } from "./library.js";
 import { NATIVE } from "./router.js";
 import { assetName } from "./words.js";
 
@@ -19,6 +19,14 @@ export function answeredRoute(asked, forecast) {
 export function recentForecast(route) {
   const known = memory.get(forecastKey(route));
   return known && Date.now() - known.at < MAX_AGE ? known.forecast : null;
+}
+
+/** The copy on this device that answers `asked`, or null. Dollars for a dollar asset are kept "as traded". */
+export function savedAnswer(asked) {
+  const copy = savedForecast(asked);
+  if (copy || asked.currency === NATIVE) return copy;
+  const native = savedForecast({ ...asked, currency: NATIVE });
+  return native?.display_currency === asked.currency ? native : null;
 }
 
 /** Asks for the forecast of the first address while its view still loads. */

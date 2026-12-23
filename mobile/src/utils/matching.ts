@@ -21,8 +21,11 @@ export const toAsset = (item: TickerItem): Asset => ({
   name: item.name === item.symbol ? null : item.name,
 });
 
-const isExact = (item: TickerItem, text: string): boolean =>
-  item.symbol === text || (item.asset_type === "crypto" && shownSymbol(item.symbol) === `${text}-USD`);
+/** "UNI", "UNI-USD" and "UNI7083-USD" are all Uniswap. */
+function isExact(item: TickerItem, text: string): boolean {
+  if (item.symbol === text) return true;
+  return item.asset_type === "crypto" && [text, `${text}-USD`].includes(shownSymbol(item.symbol));
+}
 
 /** "ing" names "ING Groep", but "f" does not name "Ferrari". */
 function startsName(item: TickerItem, text: string): boolean {

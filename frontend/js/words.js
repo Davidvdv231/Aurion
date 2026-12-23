@@ -71,8 +71,7 @@ export function odds({ evaluation, summary }) {
 function judgement({ range_verdict: verdict, independent_windows: separate }, shares, target) {
   if ((separate ?? 0) < FEW_TESTS) return "Too few separate tests to judge this range.";
   if (verdict !== "as_intended") return JUDGEMENTS[verdict];
-  const isAsGood = shares.lastDay === target
-    || Object.values(shares).every((share) => Math.abs(share - target) <= CLOSE_ENOUGH);
+  const isAsGood = Object.values(shares).every((share) => Math.abs(share - target) <= CLOSE_ENOUGH);
   return isAsGood ? `That is as good as ${target}.` : `The difference from ${target} can be luck.`;
 }
 

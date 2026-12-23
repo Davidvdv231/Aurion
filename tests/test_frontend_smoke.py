@@ -6,6 +6,7 @@ the real API of tests/browser_server.py, which only replaces Yahoo.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -16,11 +17,12 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import urlopen
 
 import pytest
 from playwright.sync_api import Browser, BrowserContext, Page, Route, expect, sync_playwright
+from playwright.sync_api import Error as PlaywrightError
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "api"
@@ -420,10 +422,17 @@ def test_a_second_try_at_one_row_keeps_the_keyboard(page, api) -> None:
     expect(row.get_by_role("link")).to_be_focused()
 
 
-@pytest.mark.parametrize("width", [901, 1100, 1200])
-def test_every_row_has_its_figure_on_a_small_laptop(new_page, width) -> None:
+@pytest.mark.parametrize("width", [901, 1100, 1200, 1300])
+@pytest.mark.parametrize("prices", [(107.12, 124.4, "USD"), (1_010_000, 1_460_000, "KRW")])
+def test_every_row_has_its_figure_on_a_small_laptop(new_page, width, prices) -> None:
     page = new_page(viewport={"width": width, "height": 800})
-    Api(page)
+    lower, upper, currency = prices
+    answer = _fixture("quotes")
+    rows = [
+        {**quote, "currency": currency, "range": {**quote["range"], "lower": lower, "upper": upper}}
+        for quote in answer["quotes"]
+    ]
+    Api(page, {"quotes": {**answer, "quotes": rows}})
     _open(page, "")
     row = _rows(page, "suggested").filter(has_text="Example Industries")
     assert row.locator(".cell-mini").bounding_box()["width"] >= 110
@@ -546,6 +555,37 @@ def test_a_search_that_fails_says_so_and_guesses_nothing(page, api, answer, reas
     search.fill("XMPL")
     search.press("Enter")
     expect(page).to_have_url(re.compile(r"#/stock/XMPL$"))
+
+
+def test_a_search_that_failed_once_does_not_describe_the_field_for_ever(page, api) -> None:
+    api.answers["tickers"] = _error("server_error", 500)
+    _open(page, "")
+    search = _search(page)
+    search.press_sequentially("exam")
+    expect(page.locator("#search-hint")).to_contain_text("The search did not answer.")
+    del api.answers["tickers"]
+    search.press_sequentially("ple")
+    expect(page.get_by_role("option")).to_contain_text(["Example Industries"])
+    # Hidden text still counts for the description of the field.
+    expect(search).to_have_accessible_description(re.compile("^Type a symbol such as AAPL"))
+
+
+def test_a_search_that_fails_late_leaves_the_reader_where_they_are(page, api) -> None:
+    waiting: list[Route] = []
+    api.answers["tickers"] = waiting.append
+    _open(page, "")
+    _search(page).fill("example")
+    _search(page).press("Enter")
+    page.wait_for_function("() => document.querySelector('#search').hasAttribute('aria-busy')")
+    page.get_by_role("link", name="How it works").first.click()
+    title = page.get_by_role("heading", level=1)
+    expect(title).to_be_focused()
+    for route in waiting:
+        with contextlib.suppress(PlaywrightError):
+            route.fulfill(status=500, json=_error("server_error", 500)[1])
+    page.wait_for_function("() => !document.querySelector('#search').hasAttribute('aria-busy')")
+    expect(title).to_be_focused()
+    expect(page.locator("#search-hint")).to_be_hidden()
 
 
 def test_no_match_still_tells_what_can_be_opened(page, api) -> None:
@@ -723,6 +763,14 @@ def test_a_fallback_cannot_be_missed(page, api) -> None:
     assert notice.bounding_box()["y"] < _statement(page).bounding_box()["y"]
 
 
+def test_a_fallback_without_past_tests_offers_no_list_that_is_not_there(page, api) -> None:
+    # Regression: with too little history the button did nothing, for the list was not on the page.
+    api.answers["predict"] = {**_fixture("predict-fallback"), "comparison": []}
+    _open(page, "#/stock/XWLD?midpoint=similar")
+    expect(page.get_by_test_id("fallback")).to_contain_text("Size of the miss: failed.")
+    expect(page.get_by_role("button", name="See all checks")).to_have_count(0)
+
+
 def test_a_forecast_around_similar_periods_says_so(page, api) -> None:
     _open(page, "#/stock/XTRD?days=14&midpoint=similar")
     expect(_statement(page)).to_contain_text("Between $305 and $320")
@@ -851,14 +899,19 @@ def test_the_relief_turns_with_buttons_and_can_be_asked_for_again(new_page) -> N
     assert page.locator(".past-tests-axes").evaluate("(canvas) => canvas.toDataURL()") != before
 
     # A phone takes a context back when another app needs the memory. The next one works again.
+    page.get_by_role("button", name="Turn left").focus()
     page.locator(".past-tests-relief").evaluate(
         "(c) => c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()"
     )
     expect(show).to_be_visible()
     expect(page.locator(".past-tests-map")).to_be_visible()
-    expect(page.locator(".past-tests-status")).to_be_empty()
+    expect(page.locator(".past-tests-status")).to_have_text(
+        "The browser stopped the relief. You can show it again."
+    )
+    expect(show).to_be_focused()
     show.click()
     expect(page.locator(".past-tests-relief")).to_be_visible()
+    expect(page.locator(".past-tests-status")).to_be_empty()
 
 
 def test_the_link_can_be_copied(new_page) -> None:
@@ -1180,6 +1233,20 @@ def test_a_link_in_the_currency_of_the_asset_can_be_read_offline(page, api) -> N
     expect(_statement(page)).to_contain_text("$117")
 
 
+def test_the_same_link_opens_its_saved_forecast_offline(page, api) -> None:
+    # Regression: the copy is kept as "as traded", and the link asks for dollars.
+    _open(page, "#/stock/XMPL?currency=USD")
+    expect(_statement(page)).to_contain_text("$117")
+    api.answers["predict"] = lambda route: route.abort("internetdisconnected")
+    _open(page, "")
+    page.reload()
+    _open(page, "#/stock/XMPL?currency=USD")
+    expect(page.get_by_test_id("failure")).to_contain_text("Below is the forecast that was made on")
+    expect(_statement(page)).to_contain_text("$117")
+    _open(page, "#/stock/XMPL?currency=EUR")
+    expect(page.get_by_test_id("failure")).not_to_contain_text("Below is the forecast")
+
+
 @pytest.mark.parametrize("figure", ["plate", "tally", "mini", "table"])
 def test_a_figure_that_fails_never_takes_the_numbers_down(page, api, figure) -> None:
     page.route(f"**/js/figures/{figure}.js", lambda route: route.abort())
@@ -1232,6 +1299,39 @@ def test_the_watchlist_can_be_changed_with_the_keyboard(page, api) -> None:
     last.press("Space")
     expect(rows).to_have_count(0)
     expect(page.get_by_role("heading", name="Suggested")).to_be_focused()
+
+
+def test_rows_that_are_still_coming_survive_the_failure_of_others(page, api) -> None:
+    # Regression: the first request that failed cancelled the slower ones, and their rows with them.
+    known = _fixture("quotes")["quotes"][0]
+    saved = [f"W{index}" for index in range(24)]
+    waiting: list[Route] = []
+
+    def quotes(route: Route) -> None:
+        if "stock:W0," in unquote(route.request.url):
+            route.fulfill(status=503, json=_error("provider_unavailable", 503, retryable=True)[1])
+        else:
+            waiting.append(route)
+
+    api.answers["quotes"] = quotes
+    _store(page, watchlist=[{"symbol": s, "asset_type": "stock"} for s in saved])
+    _open(page, "#/stock/XMPL")
+    expect(_statement(page)).to_contain_text("$117")
+    page.evaluate("() => { location.hash = '#/'; }")
+    page.wait_for_function("() => document.querySelectorAll('.row').length >= 24")
+    page.wait_for_timeout(300)
+    for route in waiting:
+        rows = [{**known, "requested_symbol": s, "symbol": s} for s in saved[12:]]
+        route.fulfill(json={**_fixture("quotes"), "quotes": rows, "failures": []})
+    list_ = page.get_by_test_id("watchlist")
+    expect(list_.get_by_test_id("failure")).to_be_visible()
+    expect(_rows(page, "watchlist")).to_have_count(12)
+
+    asked = len(api.requests("quotes"))
+    list_.get_by_role("button", name="Try again").click()
+    expect(list_.get_by_test_id("failure")).to_be_visible()
+    again = [one["symbols"] for one in api.requests("quotes")[asked:]]
+    assert again == [",".join(f"stock:{s}" for s in saved[:12])]
 
 
 def test_a_long_watchlist_is_asked_for_only_once(page, api) -> None:

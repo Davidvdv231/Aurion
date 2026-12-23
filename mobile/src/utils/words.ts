@@ -95,8 +95,7 @@ interface Shares {
 function judgement({ range_verdict: verdict, independent_windows: separate }: PredictionEvaluation, shares: Shares, target: number): string {
   if ((separate ?? 0) < FEW_TESTS) return "Too few separate tests to judge this range.";
   if (verdict === "too_narrow" || verdict === "too_wide") return JUDGEMENTS[verdict];
-  const isAsGood = shares.lastDay === target
-    || Object.values(shares).every((share) => Math.abs(share - target) <= CLOSE_ENOUGH);
+  const isAsGood = Object.values(shares).every((share) => Math.abs(share - target) <= CLOSE_ENOUGH);
   return isAsGood ? `That is as good as ${target}.` : `The difference from ${target} can be luck.`;
 }
 

@@ -568,7 +568,7 @@
 
 @media (max-width: 1200px) {
   .row {
-    grid-template-columns: minmax(110px, 1fr) 100px minmax(112px, 0.9fr) 184px minmax(162px, 1.1fr) var(--target);
+    grid-template-columns: minmax(110px, 1fr) 100px minmax(112px, 0.9fr) 192px minmax(162px, 1.1fr) var(--target);
     gap: 0 var(--space-4);
   }
 

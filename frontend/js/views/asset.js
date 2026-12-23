@@ -8,9 +8,9 @@ import { createNotice } from "../components/notice.js";
 import { createWatchButton } from "../components/watch-button.js";
 import { h, put } from "../dom.js";
 import { mayUseSavedCopy } from "../failures.js";
-import { answeredRoute, loadForecast, recentForecast } from "../forecast-data.js";
+import { answeredRoute, loadForecast, recentForecast, savedAnswer } from "../forecast-data.js";
 import { currencyName, days, moment, price, shortDay } from "../format.js";
-import { assetKey, recentAssets, savedForecast, savedForecastRoutes, watchlist } from "../library.js";
+import { assetKey, recentAssets, savedForecastRoutes, watchlist } from "../library.js";
 import { toAsset } from "../matching.js";
 import { assetLink, canonicalSymbol, formatRoute, isSameAsset, shownSymbol } from "../router.js";
 import { assetName, dataNotes, fallback, missingClose, spoken, STILL_WORKING } from "../words.js";
@@ -42,9 +42,10 @@ function updatingText(from, to, shown) {
 function fallbackNotice(forecast) {
   const words = fallback(forecast);
   if (!words) return null;
-  const failed = words.checks.length > 0 && h("div", {},
-    createChecks(words.checks),
-    h("div", { class: "actions" }, h("button", { class: "button", type: "button", onclick: showComparison }, "See all checks")));
+  // The full list stands with the comparison, which needs past tests. Without them there is one check.
+  const more = forecast.comparison.length > 0
+    && h("div", { class: "actions" }, h("button", { class: "button", type: "button", onclick: showComparison }, "See all checks"));
+  const failed = words.checks.length > 0 && h("div", {}, createChecks(words.checks), more);
   return createNotice({ title: words.title, strong: true, testId: "fallback", aside: failed },
     h("p", {}, words.reason, " ", words.instead));
 }
@@ -291,7 +292,7 @@ class AssetView {
     this.#settle();
     this.#dropFailure();
     const isRefresh = this.#shown && isSameQuestion(this.#shown.route, route);
-    const copy = mayUseSavedCopy(error) ? (isRefresh ? this.#shown.forecast : savedForecast(route)) : null;
+    const copy = mayUseSavedCopy(error) ? (isRefresh ? this.#shown.forecast : savedAnswer(route)) : null;
     this.#failure = createFailure(error, {
       asset: route,
       retry: () => this.#retry(),

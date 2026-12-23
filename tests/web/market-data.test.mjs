@@ -18,14 +18,16 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 const askedIn = (path) => new URL(path, "http://aurion.test").searchParams.get("symbols").split(",").map((pair) => pair.split(":")[1]);
 
-/** Answers with one row per asset, except for requests that hold a symbol in `broken`. */
-function answerQuotes(broken) {
+/** Answers with one row per asset after `wait`, but requests that hold a symbol in `broken` fail at once. */
+function answerQuotes(broken, wait = Promise.resolve()) {
   const requests = [];
   const example = fixture("quotes");
-  globalThis.fetch = async (path) => {
+  globalThis.fetch = async (path, { signal }) => {
     const symbols = askedIn(path);
     requests.push(symbols);
     if (symbols.some((symbol) => broken.has(symbol))) return new Response("{}", { status: 503 });
+    await wait;
+    signal.throwIfAborted();
     const quotes = symbols.map((symbol) => ({ ...example.quotes[0], asset_type: "stock", symbol, requested_symbol: symbol }));
     return Response.json({ ...example, quotes, failures: [] });
   };
@@ -36,11 +38,30 @@ test("after one failed request only its assets are asked for again", async () =>
   const broken = new Set(["X0"]);
   const requests = answerQuotes(broken);
   await assert.rejects(market.loadResults(assets, new AbortController().signal));
-  await new Promise((resolve) => { setTimeout(resolve, 0); });
   assert.equal(requests.length, 2);
 
   broken.clear();
   const results = await market.loadResults(assets, new AbortController().signal);
   assert.deepEqual(requests.slice(2), [assets.slice(0, 12).map(({ symbol }) => symbol)]);
   assert.ok(results.every(({ quote }) => quote));
+});
+
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+test("a request that fails at once waits for what the others bring", async () => {
+  // Regression: the list stops its requests on a failure, so the slower rows were lost.
+  answerQuotes(new Set(["X0"]), pause(20));
+  const stop = new AbortController();
+  await assert.rejects(market.loadResults(assets, stop.signal));
+  stop.abort();
+  assert.ok(market.resultsInMemory(assets.slice(12)));
+});
+
+test("leaving the page counts as leaving, also when a request had failed before", async () => {
+  answerQuotes(new Set(["X0"]), pause(20));
+  const stop = new AbortController();
+  const loading = market.loadResults(assets, stop.signal);
+  await pause(5);
+  stop.abort();
+  await assert.rejects(loading, { name: "AbortError" });
 });

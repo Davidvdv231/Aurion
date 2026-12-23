@@ -44,7 +44,9 @@ const lastSentence = (more) => record({ ...BITCOIN, ...more }).detail.split(/(?<
 
 test("the record ends with what the tests can tell", () => {
   assert.equal(lastSentence({}), "The difference from 80 can be luck.");
-  assert.equal(lastSentence({ range_held_last_day: 0.8, range_held: 0.75 }), "That is as good as 80.");
+  // The sentence follows on the share of all days, so that has to be close too.
+  assert.equal(lastSentence({ range_held_last_day: 0.8, range_held: 0.69 }), "The difference from 80 can be luck.");
+  assert.equal(lastSentence({ range_held_last_day: 0.8, range_held: 0.8 }), "That is as good as 80.");
   assert.equal(lastSentence({ range_held_last_day: 0.78, range_held: 0.82 }), "That is as good as 80.");
   assert.equal(lastSentence({ range_held_last_day: 0.78, range_held: 0.83 }), "The difference from 80 can be luck.");
   assert.equal(lastSentence({ range_verdict: "too_narrow" }), "Across all days it was too narrow. Expect larger moves than it shows.");
