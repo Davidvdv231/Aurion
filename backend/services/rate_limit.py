@@ -1,221 +1,216 @@
+"""How often one client may ask. Counted in Redis, so all replicas share one count.
+
+While Redis is away, production refuses requests, because with N replicas a client could otherwise get
+N times its limit. Elsewhere the process counts for itself, unless RATE_LIMIT_FAIL_OPEN=false.
+"""
+
 from __future__ import annotations
 
-import ipaddress
-import logging
 import time
-from collections import deque
+from collections import OrderedDict, deque
+from itertools import islice
 from threading import Lock
+from typing import Final
 from uuid import uuid4
 
 from fastapi import Request as FastAPIRequest
-from redis import Redis
 from redis.exceptions import RedisError
 
 from backend.config import Settings
 from backend.errors import ServiceError
 from backend.models import EngineType
-from backend.services.redis_health import RedisFailureTracker
+from backend.services.client_address import client_identifier, parse_networks
+from backend.services.metrics import Metrics
+from backend.services.redis_health import RedisLink
 
-logger = logging.getLogger("stock_predictor.rate_limit")
-
-REDIS_RATE_LIMIT_SCRIPT = """
+# A sliding window in a sorted set. A key that holds something else is dropped, because otherwise
+# every request of that client would fail until the key expires.
+REDIS_RATE_LIMIT_SCRIPT: Final = """
+local kind = redis.call('TYPE', KEYS[1]).ok
+if kind ~= 'zset' and kind ~= 'none' then
+  redis.call('DEL', KEYS[1])
+end
 redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1])
-local count = redis.call('ZCARD', KEYS[1])
-if count >= tonumber(ARGV[2]) then
+local cost = tonumber(ARGV[6])
+if redis.call('ZCARD', KEYS[1]) + cost > tonumber(ARGV[2]) then
   return 0
 end
-redis.call('ZADD', KEYS[1], ARGV[3], ARGV[4])
+for unit = 1, cost do
+  redis.call('ZADD', KEYS[1], ARGV[3], ARGV[4] .. ':' .. unit)
+end
 redis.call('EXPIRE', KEYS[1], ARGV[5])
 return 1
 """
 
+MAX_CLIENTS: Final = 10_000
+# How many of the longest-idle clients to look at for one that has not used up its limit.
+EVICTION_CANDIDATES: Final = 64
+
 
 class InMemoryRateLimiter:
-    def __init__(self, max_buckets: int = 10_000) -> None:
-        self._buckets: dict[str, deque[float]] = {}
-        self._expires_at: dict[str, float] = {}
-        self._max_buckets = max_buckets
-        self._next_sweep = 0.0
+    """Sliding windows for the clients that were allowed something most recently.
+
+    `cost` is how much of the limit one request uses. A refused request uses nothing.
+    """
+
+    def __init__(self, max_clients: int = MAX_CLIENTS) -> None:
+        # Times of allowed requests, once per unit of cost, ordered by each client's latest one.
+        self._clients: OrderedDict[str, deque[float]] = OrderedDict()
+        self._max_clients = max_clients
         self._lock = Lock()
 
-    def allow_request(self, key: str, window_seconds: int, limit: int) -> bool:
-        now_ts = time.monotonic()
-        window_start = now_ts - window_seconds
-
+    def __len__(self) -> int:
         with self._lock:
-            if now_ts >= self._next_sweep:
-                expired = [
-                    name for name, deadline in self._expires_at.items() if deadline <= now_ts
-                ]
-                for name in expired:
-                    self._buckets.pop(name, None)
-                    self._expires_at.pop(name, None)
-                self._next_sweep = now_ts + 1.0
-            if key not in self._buckets:
-                # Refuse new clients at capacity; evicting live buckets would
-                # allow an attacker to reset an already-exhausted quota.
-                if len(self._buckets) >= self._max_buckets:
-                    return False
-                self._buckets[key] = deque()
-            bucket = self._buckets[key]
-            while bucket and bucket[0] <= window_start:
-                bucket.popleft()
+            return len(self._clients)
 
-            if len(bucket) >= limit:
+    def allow_request(self, key: str, window_seconds: int, limit: int, cost: int = 1) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            self._forget_idle(now - window_seconds)
+            times = self._clients.get(key)
+            if times is None:
+                self._make_room(limit)
+                times = self._clients[key] = deque()
+            while times and times[0] <= now - window_seconds:
+                times.popleft()
+            if len(times) + cost > limit:
                 return False
-
-            bucket.append(now_ts)
-            self._expires_at[key] = now_ts + window_seconds
+            times.extend([now] * cost)
+            self._clients.move_to_end(key)
             return True
+
+    def _forget_idle(self, window_start: float) -> None:
+        while self._clients:
+            key, times = next(iter(self._clients.items()))
+            if times and times[-1] > window_start:
+                return
+            del self._clients[key]
+
+    def _make_room(self, limit: int) -> None:
+        """Forget one client when full, if possible one whose limit is not used up.
+
+        Turning new clients away instead would let anybody with many addresses lock everyone out.
+        """
+        if len(self._clients) < self._max_clients:
+            return
+        candidates = list(islice(self._clients.items(), EVICTION_CANDIDATES))
+        with_quota_left = (key for key, times in candidates if len(times) < limit)
+        del self._clients[next(with_quota_left, candidates[0][0])]
 
 
 class RateLimiter:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, metrics: Metrics | None = None) -> None:
         self._settings = settings
+        self._trusted_proxies = parse_networks(settings.trusted_proxy_ips)
         self._memory = InMemoryRateLimiter()
-        self._redis: Redis | None = None
-        self._redis_script = None
-        self._redis_tracker = RedisFailureTracker("rate_limit")
-
-        if settings.is_production and not settings.redis_url:
-            raise RuntimeError("Production requires REDIS_URL for Redis-backed rate limiting.")
-
-        if settings.redis_url:
-            self._redis = Redis.from_url(
-                settings.redis_url,
-                decode_responses=True,
-                socket_timeout=settings.redis_socket_timeout_seconds,
-                socket_connect_timeout=settings.redis_socket_timeout_seconds,
+        self._redis: RedisLink | None = None
+        url = settings.rate_limit_redis_url or settings.redis_url
+        if url:
+            self._redis = RedisLink(
+                url,
+                "rate_limit",
+                timeout_seconds=settings.redis_socket_timeout_seconds,
+                on_failure=(metrics or Metrics()).redis_failures.add,
             )
-            self._redis_script = self._redis.register_script(REDIS_RATE_LIMIT_SCRIPT)
-            if settings.is_production:
-                try:
-                    self._redis.ping()
-                    self._redis_tracker.record_success(logger)
-                except RedisError as exc:
-                    self._redis_tracker.record_failure(logger, exc)
-                    raise RuntimeError("Production Redis rate limiting is unavailable.") from exc
+            self._script = self._redis.register_script(REDIS_RATE_LIMIT_SCRIPT)
 
-    def _should_fail_open(self) -> bool:
-        return self._settings.rate_limit_fail_open and not self._settings.is_production
+    @property
+    def redis_status(self) -> str:
+        if self._redis is None:
+            return "not_configured"
+        return "connected" if self._redis.available else "unavailable"
+
+    def redis_ping(self) -> str:
+        """Ask Redis now, unless it failed a moment ago, and return the status."""
+        if self._redis is not None and not self._redis.ping():
+            return "unavailable"
+        return self.redis_status
+
+    def check_backend(self) -> None:
+        """Refuse to start production without the Redis that counts requests."""
+        is_connected = self.redis_ping() == "connected"
+        if self._settings.is_production and not is_connected:
+            raise RuntimeError(
+                "Production requires Redis for rate limiting, and it is unavailable."
+            )
 
     def close(self) -> None:
-        if self._redis is not None and hasattr(self._redis, "close"):
+        if self._redis is not None:
             self._redis.close()
 
-    def _is_trusted_proxy(self, client_host: str) -> bool:
-        try:
-            client_ip = ipaddress.ip_address(client_host)
-        except ValueError:
-            return client_host in self._settings.trusted_proxy_ips
-
-        for raw_entry in self._settings.trusted_proxy_ips:
-            entry = raw_entry.strip()
-            if not entry:
-                continue
-            try:
-                if "/" in entry:
-                    if client_ip in ipaddress.ip_network(entry, strict=False):
-                        return True
-                    continue
-                if client_ip == ipaddress.ip_address(entry):
-                    return True
-            except ValueError:
-                if client_host == entry:
-                    return True
-        return False
-
     def _client_identifier(self, request: FastAPIRequest) -> str:
-        direct_client = request.client.host if request.client else "unknown"
-
-        if not self._settings.use_trusted_proxy_headers:
-            return direct_client
-
-        if not self._is_trusted_proxy(direct_client):
-            return direct_client
-
-        forwarded_for = request.headers.get("x-forwarded-for", "")
-        if not forwarded_for:
-            return direct_client
-
-        # Walk from the trusted edge inward. The leftmost value may have been
-        # supplied by the caller before a proxy appended the real client IP.
-        for raw_address in reversed(forwarded_for.split(",")):
-            try:
-                address = str(ipaddress.ip_address(raw_address.strip()))
-            except ValueError:
-                return direct_client
-            if not self._is_trusted_proxy(address):
-                return address
-        return direct_client
-
-    def _rate_limit_backend_unavailable(self) -> ServiceError:
-        return ServiceError(
-            status_code=503,
-            code="rate_limit_backend_unavailable",
-            message="Rate limit backend unavailable.",
-            retryable=True,
+        return client_identifier(
+            request.client.host if request.client else None,
+            request.headers.getlist("x-forwarded-for"),
+            self._trusted_proxies,
         )
 
-    def _redis_allow_request(self, key: str, window_seconds: int, limit: int) -> bool:
-        if self._redis is None or self._redis_script is None:
-            if not self._should_fail_open():
-                raise self._rate_limit_backend_unavailable()
-            return self._memory.allow_request(key=key, window_seconds=window_seconds, limit=limit)
+    def _is_allowed(self, key: str, window_seconds: int, limit: int, cost: int) -> bool:
+        if self._redis is not None:
+            try:
+                return self._ask_redis(self._redis, key, window_seconds, limit, cost)
+            except RedisError as exc:
+                if self._settings.rate_limits_need_redis:
+                    raise _backend_unavailable() from exc
+        elif self._settings.rate_limits_need_redis:
+            raise _backend_unavailable()
+        return self._memory.allow_request(key, window_seconds, limit, cost)
 
+    def _ask_redis(
+        self, redis: RedisLink, key: str, window_seconds: int, limit: int, cost: int
+    ) -> bool:
         now_ms = int(time.time() * 1000)
-        window_start_ms = now_ms - (window_seconds * 1000)
-        member = f"{now_ms}:{uuid4().hex}"
-        redis_key = f"{self._settings.redis_prefix}:rate-limit:{key}"
+        name = f"{self._settings.redis_prefix}:rate-limit:{key}"
+        arguments: list[str | int] = [
+            now_ms - window_seconds * 1000,
+            limit,
+            now_ms,
+            f"{now_ms}:{uuid4().hex}",
+            window_seconds,
+            cost,
+        ]
+        return bool(redis.call(lambda _client: self._script(keys=[name], args=arguments)))
 
-        try:
-            allowed = self._redis_script(
-                keys=[redis_key],
-                args=[window_start_ms, limit, now_ms, member, window_seconds],
-            )
-            self._redis_tracker.record_success(logger)
-        except RedisError as exc:
-            self._redis_tracker.record_failure(logger, exc)
-            if not self._should_fail_open():
-                raise self._rate_limit_backend_unavailable() from exc
-            return self._memory.allow_request(key=key, window_seconds=window_seconds, limit=limit)
-
-        return bool(allowed)
+    def _enforce(
+        self, request: FastAPIRequest, bucket: str, limit: int, what: str, cost: int = 1
+    ) -> None:
+        window_seconds = self._settings.rate_limit_window_seconds
+        if limit <= 0:
+            return
+        if self._is_allowed(
+            f"{bucket}:{self._client_identifier(request)}",
+            window_seconds=window_seconds,
+            limit=limit,
+            cost=cost,
+        ):
+            return
+        raise ServiceError(
+            status_code=429,
+            code="rate_limited",
+            message=f"Too many {what}. Max {limit} per {window_seconds}s.",
+            retryable=True,
+        )
 
     def enforce_predict_limit(self, request: FastAPIRequest, engine: EngineType) -> None:
-        window_seconds = self._settings.rate_limit_window_seconds
-        # Canonical limit applies to BOTH "stat" and "ml" engine buckets (per-engine keys).
-        # The legacy ``rate_limit_max_requests_stat`` env var is accepted for backward
-        # compatibility; ``rate_limit_max_requests_predict`` is preferred.
+        # The limit applies to each engine on its own. The legacy
+        # ``rate_limit_max_requests_stat`` variable still sets it when the newer name is absent.
         limit = self._settings.rate_limit_max_requests_predict
-
-        if limit <= 0:
-            return
-
-        client_key = f"{engine}:{self._client_identifier(request)}"
-        if self._redis_allow_request(key=client_key, window_seconds=window_seconds, limit=limit):
-            return
-
-        raise ServiceError(
-            status_code=429,
-            code="rate_limited",
-            message=f"Too many requests. Max {limit} requests per {window_seconds}s for engine={engine}.",
-            retryable=True,
-        )
+        self._enforce(request, engine, limit, f"requests for engine={engine}")
 
     def enforce_search_limit(self, request: FastAPIRequest) -> None:
-        window_seconds = self._settings.rate_limit_window_seconds
         limit = self._settings.rate_limit_max_requests_search
-        if limit <= 0:
-            return
+        self._enforce(request, "search", limit, "search requests")
 
-        client_key = f"search:{self._client_identifier(request)}"
-        if self._redis_allow_request(key=client_key, window_seconds=window_seconds, limit=limit):
-            return
+    def enforce_quotes_limit(self, request: FastAPIRequest, assets: int) -> None:
+        # Per asset, because each one can cost a download, or several for an unknown symbol.
+        limit = self._settings.rate_limit_max_assets_quotes
+        self._enforce(request, "quotes", limit, "assets asked for", cost=assets)
 
-        raise ServiceError(
-            status_code=429,
-            code="rate_limited",
-            message=f"Too many search requests. Max {limit} per {window_seconds}s.",
-            retryable=True,
-        )
+
+def _backend_unavailable() -> ServiceError:
+    return ServiceError(
+        status_code=503,
+        code="rate_limit_backend_unavailable",
+        message="Rate limit backend unavailable.",
+        retryable=True,
+    )

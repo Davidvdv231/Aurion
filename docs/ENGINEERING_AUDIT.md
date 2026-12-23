@@ -2,6 +2,8 @@
 
 Date: 2026-09-08. Scope: local source changes and validation; no deployment, production writes, account changes or database migration.
 
+> This is the record of version 0.5. Version 0.6 (December 2026) rebuilt the forecast, the web app and the phone app, so several files linked below no longer exist. The current design is in [the transformation document](superpowers/specs/2026-12-22-aurion-transformation-design.md), and how to run it in [OPERATIONS.md](OPERATIONS.md).
+
 ## Port onto main (2026-10-20)
 
 This work stayed uncommitted in a local checkout while 39 commits landed on `main` (web and mobile redesigns, Expo SDK 58, hash-locked Python dependencies, forecast-accuracy changes). It was ported onto `main` on 2026-10-20. Where `main` had redesigned a surface, its design was kept and the behavior fixes in this document were re-applied to it:

@@ -1,88 +1,82 @@
-import React, { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import React, { memo, useState } from "react";
+import { View } from "react-native";
 
-import type { ForecastPoint } from "@/api/types";
+import type { ForecastPoint, PredictResponse } from "@/api/types";
+import { Button } from "@/components/Button";
+import { Copy } from "@/components/Copy";
+import { useLayout } from "@/hooks/useLayout";
 import { makeStyles } from "@/theme/theme";
-import { formatDate, formatPrice } from "@/utils/format";
+import { axisDay, estimate } from "@/utils/format";
+import { rangeEnds } from "@/utils/words";
 
-// The chart's numbers as a table, for screen readers and for anyone who wants exact values.
-export function ForecastTable({ forecast, currency }: { forecast: ForecastPoint[]; currency: string }) {
+const COLUMNS = ["Day", "Low", "Middle", "High"];
+
+/** The same forecast as numbers, for whoever cannot or would rather not read a chart. */
+export const ForecastTable = memo(function ForecastTable({ forecast }: { forecast: PredictResponse }) {
   const styles = useStyles();
-  const [open, setOpen] = useState(false);
-
+  const { gutter, isLargeText } = useLayout();
+  const [isOpen, setOpen] = useState(false);
+  const { forecast: points, display_currency: currency } = forecast;
   return (
-    <View>
-      <Pressable
-        onPress={() => setOpen((value) => !value)}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        hitSlop={8}
-        style={styles.toggle}
-      >
-        <Text style={styles.toggleText}>{open ? "Hide the table" : "Show the forecast as a table"}</Text>
-      </Pressable>
-      {open ? (
-        <View style={styles.table}>
-          <View style={styles.row}>
-            <Text style={[styles.head, styles.dateCell]}>Date</Text>
-            <Text style={[styles.head, styles.cell]}>Forecast</Text>
-            <Text style={[styles.head, styles.cell]}>Low</Text>
-            <Text style={[styles.head, styles.cell]}>High</Text>
-          </View>
-          {forecast.map((point) => (
-            <View key={point.date} style={styles.row}>
-              <Text style={[styles.value, styles.dateCell]}>{formatDate(point.date)}</Text>
-              <Text style={[styles.value, styles.cell]}>{formatPrice(point.predicted, currency)}</Text>
-              <Text style={[styles.value, styles.cell]}>{formatPrice(point.lower, currency)}</Text>
-              <Text style={[styles.value, styles.cell]}>{formatPrice(point.upper, currency)}</Text>
+    <View style={[styles.place, { paddingHorizontal: gutter }]} testID="table">
+      <Button label={isOpen ? "Hide the table" : "Every day as a table"} onPress={() => setOpen(!isOpen)} />
+      {isOpen && (
+        <View role="table" aria-label="The range for every day" style={styles.table}>
+          {!isLargeText && (
+            <View style={[styles.row, styles.head]} role="row">
+              {COLUMNS.map((column, index) => (
+                <Copy key={column} role="columnheader" size="fine" tone="ink2" style={[styles.cell, index > 0 && styles.number]}>{column}</Copy>
+              ))}
             </View>
-          ))}
+          )}
+          {points.map((point) => <DayRow key={point.date} point={point} currency={currency} isStacked={isLargeText} />)}
         </View>
-      ) : null}
+      )}
     </View>
   );
-}
+});
+
+const DayRow = memo(function DayRow({ point, currency, isStacked }: { point: ForecastPoint; currency: string; isStacked: boolean }) {
+  const styles = useStyles();
+  const [low, high] = rangeEnds(point.lower, point.upper, currency);
+  const middle = estimate(point.predicted, currency);
+  const spoken = `${axisDay(point.date)}: ${low} to ${high}, middle ${middle}`;
+  if (isStacked) return <View style={styles.row}><Copy size="fine" tabular>{spoken}</Copy></View>;
+  return (
+    <View style={styles.row} role="row" accessible aria-label={spoken}>
+      {[axisDay(point.date), low, middle, high].map((text, index) => (
+        <Copy key={COLUMNS[index]} role="cell" size="fine" tabular tone={index === 2 ? "ink2" : "ink"} style={[styles.cell, index > 0 && styles.number]}>
+          {text}
+        </Copy>
+      ))}
+    </View>
+  );
+});
 
 const useStyles = makeStyles((theme) => ({
-  toggle: {
-    alignSelf: "flex-start",
-    paddingVertical: theme.space.xs,
-  },
-  toggleText: {
-    ...theme.text.small,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink2,
-    textDecorationLine: "underline",
-    textDecorationColor: theme.colors.rule,
+  place: {
+    gap: theme.space.lg,
+    paddingTop: theme.space.section,
   },
   table: {
-    marginTop: theme.space.sm,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.ink,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.rule,
   },
   row: {
     flexDirection: "row",
-    gap: theme.space.sm,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.grid,
+    alignItems: "center",
+    minHeight: 34,
+    paddingVertical: theme.space.xs,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.rule,
   },
-  dateCell: {
-    width: 56,
+  head: {
+    borderTopWidth: 0,
   },
   cell: {
     flex: 1,
+  },
+  number: {
     textAlign: "right",
-  },
-  head: {
-    ...theme.text.fine,
-    fontFamily: theme.fonts.sansMedium,
-    color: theme.colors.ink3,
-  },
-  value: {
-    ...theme.text.fine,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink,
-    fontVariant: ["tabular-nums"],
   },
 }));

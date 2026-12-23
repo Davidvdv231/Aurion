@@ -1,104 +1,109 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadSource } = require('./runtime.cjs');
+const { createRuntime, fixture } = require('./runtime.cjs');
 
-test('POST merges Accept and Content-Type headers', async () => {
+const QUERY = { assetType: 'stock', symbol: 'XMPL', days: 30, engine: 'stat', currency: 'NATIVE' };
+const answer = (body, init) => new Response(typeof body === 'string' ? body : JSON.stringify(body), init);
+
+function clientWith(fetch, globals = {}) {
+  return createRuntime({ globals: { fetch, ...globals } })('@/api/client');
+}
+
+test('a forecast is asked for with the settings of the query', async () => {
   let sent;
-  const { createApiClient } = loadSource('src/api/client.ts', {
-    fetch: async (_, init) => { sent = init; return new Response('{}'); },
-  });
-  await createApiClient().predict('AAPL', 'stock').catch(() => {});
-  const headers = new Headers(sent.headers);
-  assert.equal(headers.get('Accept'), 'application/json');
-  assert.equal(headers.get('Content-Type'), 'application/json');
+  const { fetchForecast } = clientWith(async (url, init) => { sent = { url, ...init }; return answer(fixture('predict-stock')); });
+  const forecast = await fetchForecast(QUERY);
+  assert.equal(sent.url, 'https://api.example.test/api/predict');
+  assert.equal(sent.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(sent.body), { symbol: 'XMPL', asset_type: 'stock', horizon: 30, engine: 'stat', display_currency: 'NATIVE' });
+  assert.equal(forecast.symbol, 'XMPL');
 });
 
-test('successful malformed JSON is rejected', async () => {
-  const { createApiClient } = loadSource('src/api/client.ts', {
-    fetch: async () => new Response('<html>proxy page</html>'),
-  });
-  await assert.rejects(createApiClient().health(), /invalid JSON/i);
+test('a page from a proxy is a contract failure, not a crash', async () => {
+  const { fetchForecast } = clientWith(async () => answer('<html>proxy page</html>'));
+  await assert.rejects(fetchForecast(QUERY), { name: 'ApiError', kind: 'contract', code: 'unreadable' });
 });
 
-test('prediction requests retain a timeout through response body consumption', async () => {
-  let cleared = false;
+test('an answer for another number of days is refused', async () => {
+  const { fetchForecast } = clientWith(async () => answer(fixture('predict-stock')));
+  await assert.rejects(fetchForecast({ ...QUERY, days: 14 }), { kind: 'contract' });
+});
+
+test('no answer at all is offline and may be tried again', async () => {
+  const { fetchForecast } = clientWith(async () => { throw new TypeError('Network request failed'); });
+  await assert.rejects(fetchForecast(QUERY), { kind: 'offline', code: 'offline', retryable: true, status: 0 });
+});
+
+test('the timeout keeps running until the whole answer is in', async () => {
+  const cleared = [];
   let budget;
-  const { createApiClient } = loadSource('src/api/client.ts', {
-    setTimeout: (_, ms) => { budget = ms; return 123; },
-    clearTimeout: () => { cleared = true; },
-    fetch: async () => ({ ok: true, status: 200, text: async () => {
-      assert.equal(cleared, false);
-      return 'null';
-    } }),
-  });
-  await assert.rejects(createApiClient().predict('AAPL', 'stock'), /invalid forecast/i);
+  const { fetchForecast } = clientWith(async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    text: async () => {
+      assert.deepEqual(cleared, []);
+      return JSON.stringify(fixture('predict-stock'));
+    },
+  }), { setTimeout: (_, ms) => { budget = ms; return 123; }, clearTimeout: (id) => cleared.push(id) });
+  await fetchForecast(QUERY);
   assert.ok(budget >= 75_000);
-  assert.equal(cleared, true);
+  assert.deepEqual(cleared, [123]);
 });
 
-test('caller cancellation is forwarded', async () => {
-  let sentSignal;
-  const external = new AbortController();
-  const { createApiClient } = loadSource('src/api/client.ts', {
-    fetch: async (_, init) => { sentSignal = init.signal; return new Response('null'); },
-  });
-  const request = createApiClient().predict('AAPL', 'stock', 7, 'ml', 'USD', external.signal);
-  external.abort();
-  await request.catch(() => {});
-  assert.equal(sentSignal.aborted, true);
+test('a timeout says so', async () => {
+  const { fetchForecast } = clientWith((_, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  }), { setTimeout: (run) => { queueMicrotask(run); return 1; }, clearTimeout: () => {} });
+  await assert.rejects(fetchForecast(QUERY), { kind: 'timeout', code: 'timeout', retryable: true });
 });
 
-test('demo data respects requested symbol, horizon and last close', () => {
-  const { getDemoForecast } = loadSource('src/data/demoAssets.ts');
-  const data = getDemoForecast('UNKNOWN', 'stock', 'EUR', 'stat', 30);
-  assert.equal(data.symbol, 'UNKNOWN');
-  assert.equal(data.horizon_days, 30);
-  assert.equal(data.forecast.length, 30);
-  assert.equal(data.history.at(-1).close, data.stats.last_close);
-  assert.equal(data.source.market_data, 'demo');
-  assert.equal(data.currency, 'USD');
+test('a cancelled request is not a failure to show', async () => {
+  const { fetchForecast } = clientWith((_, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  }));
+  const caller = new AbortController();
+  const request = fetchForecast(QUERY, caller.signal);
+  caller.abort();
+  await assert.rejects(request, { name: 'RequestCancelled' });
+  await assert.rejects(fetchForecast(QUERY, caller.signal), { name: 'RequestCancelled' });
 });
 
-test('complete forecast responses remain usable', async () => {
-  const { getDemoForecast } = loadSource('src/data/demoAssets.ts');
-  const expected = getDemoForecast('AAPL', 'stock', 'USD', 'stat', 7);
-  const { createApiClient } = loadSource('src/api/client.ts', {
-    fetch: async () => Response.json(expected),
-  });
-  const actual = await createApiClient().predict('AAPL', 'stock', 7, 'stat', 'USD');
-  assert.equal(actual.summary.expected_price, expected.summary.expected_price);
-  assert.equal(actual.source.market_data, expected.source.market_data);
+test('a rate limit carries the seconds to wait', async () => {
+  const body = { error: { code: 'rate_limit_exceeded', message: 'Too many requests.', retryable: true } };
+  const { fetchQuotes } = clientWith(async () => answer(body, { status: 429, headers: { 'Retry-After': '42' } }));
+  await assert.rejects(fetchQuotes([QUERY]), { kind: 'http', status: 429, code: 'rate_limited', retryAfterSeconds: 42, retryable: true });
 });
 
-test('incomplete forecast metadata is rejected before rendering', async () => {
-  const { getDemoForecast } = loadSource('src/data/demoAssets.ts');
-  const corruptions = [
-    data => { delete data.source; },
-    data => { data.source.data_warnings = [null]; },
-    data => { data.summary.trend = {}; },
-    data => { data.forecast[0].date = {}; },
-    data => { data.forecast[0].lower = data.forecast[0].upper + 1; },
-    data => { data.evaluation = { mae: '1.2' }; },
-    data => { data.explanation = { narrative: 'Incomplete' }; },
-    data => { data.history = []; },
-  ];
-  for (const corrupt of corruptions) {
-    const data = getDemoForecast('AAPL', 'stock', 'USD', 'stat', 7);
-    corrupt(data);
-    const { createApiClient } = loadSource('src/api/client.ts', {
-      fetch: async () => Response.json(data),
-    });
-    await assert.rejects(createApiClient().predict('AAPL', 'stock'), /invalid forecast/i);
-  }
+test('the API error envelope is kept, with its reference', async () => {
+  const body = { error: { code: 'not_found', message: 'No prices.', retryable: false, details: { request_id: 'req-7' } } };
+  const { fetchForecast } = clientWith(async () => answer(body, { status: 404 }));
+  await assert.rejects(fetchForecast(QUERY), { kind: 'http', status: 404, code: 'not_found', message: 'No prices.', retryable: false, requestId: 'req-7' });
 });
 
-test('malformed ticker responses are rejected before entering list state', async () => {
-  for (const items of [null, {}, [null], [{ symbol: 'AAPL', name: {} }]]) {
-    const { createApiClient } = loadSource('src/api/client.ts', {
-      fetch: async () => Response.json({ items, tickers: items }),
-    });
-    const api = createApiClient();
-    await assert.rejects(api.topAssets('stock'), /invalid ticker/i);
-    await assert.rejects(api.searchTickers('AAP', 'stock'), /invalid ticker/i);
-  }
+test('an error page without an envelope still counts as a server error', async () => {
+  const { fetchForecast } = clientWith(async () => answer('Bad gateway', { status: 502, headers: { 'X-Request-Id': 'abc' } }));
+  await assert.rejects(fetchForecast(QUERY), { status: 502, code: 'server_error', retryable: true, requestId: 'abc' });
+});
+
+test('Retry-After can be a date, and nonsense falls back to a minute', () => {
+  const { secondsToWait } = clientWith(async () => answer('{}'));
+  const now = Date.parse('2026-12-22T10:00:00Z');
+  assert.equal(secondsToWait('Tue, 22 Dec 2026 10:00:30 GMT', now), 30);
+  assert.equal(secondsToWait('Tue, 22 Dec 2026 09:00:00 GMT', now), 1);
+  assert.equal(secondsToWait('soon', now), 60);
+  assert.equal(secondsToWait(null, now), 60);
+  assert.equal(secondsToWait('86400', now), 600);
+});
+
+test('market rows name every asset with its type', async () => {
+  let asked;
+  const { fetchQuotes } = clientWith(async (url) => { asked = new URL(url); return answer(fixture('quotes')); });
+  await fetchQuotes([{ assetType: 'stock', symbol: 'BRK-B' }, { assetType: 'crypto', symbol: 'BTC-USD' }]);
+  assert.equal(asked.pathname, '/api/quotes');
+  assert.equal(asked.searchParams.get('symbols'), 'stock:BRK-B,crypto:BTC-USD');
+  assert.equal(asked.searchParams.get('horizon'), '30');
+});
+
+test('a release build without an address says what is missing', async () => {
+  const { fetchForecast } = clientWith(async () => answer('{}'), { process: { env: {} } });
+  await assert.rejects(fetchForecast(QUERY), { code: 'not_configured', retryable: false });
 });

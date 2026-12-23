@@ -15,7 +15,12 @@ spec:
       labels:
         app: aurion-api
     spec:
+      automountServiceAccountToken: false
+      # Longer than the wait before stopping, a request in progress and one hanging download.
+      terminationGracePeriodSeconds: 45
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
@@ -40,11 +45,21 @@ spec:
                 secretKeyRef:
                   name: aurion-secrets
                   key: METRICS_TOKEN
+          lifecycle:
+            preStop:
+              exec:
+                # The ingress needs a moment to stop sending requests to this pod.
+                command: ["sleep", "5"]
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+            periodSeconds: 2
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /api/health
               port: 8000
-            initialDelaySeconds: 10
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 3
@@ -52,13 +67,15 @@ spec:
             httpGet:
               path: /api/health/ready
               port: 8000
-            initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 2
           resources:
+            # Measured in a container: 121 MB at rest, 176 MB at most while forecasting 224 symbols.
+            # The autoscaler aims at 70% of the requested cpu. A forecast uses a whole one for up to a
+            # few seconds, so with a small request a handful of visitors would start every replica.
             requests:
-              cpu: 100m
+              cpu: 500m
               memory: 256Mi
             limits:
               cpu: "1"

@@ -1,0 +1,483 @@
+/* Every past test: the map, the relief and the table. */
+
+.past-tests {
+  --hatch: repeating-linear-gradient(135deg, var(--miss) 0 2.12px, transparent 2.12px 4.24px);
+  --hatch-above: repeating-linear-gradient(45deg, var(--miss) 0 2.65px, transparent 2.65px 3.67px, var(--miss) 3.67px 6.36px);
+  color: var(--ink);
+  font: var(--text-body) var(--font-measured);
+}
+
+.past-tests p,
+.past-tests ul,
+.past-tests h3 {
+  margin: 0;
+  padding: 0;
+}
+
+.past-tests [hidden] {
+  display: none;
+}
+
+.past-tests-finding {
+  max-width: 62ch;
+  font: var(--text-lead) var(--font-measured);
+  text-wrap: pretty;
+}
+
+.past-tests-reading {
+  display: grid;
+  max-width: 72ch;
+  margin-top: var(--space-2);
+  color: var(--ink2);
+}
+
+.past-tests-reading > p {
+  grid-area: 1 / 1;
+}
+
+.past-tests:not(.is-relief) .past-tests-for-relief,
+.past-tests:not(.is-relief) .past-tests-turns,
+.past-tests.is-relief .past-tests-for-map {
+  visibility: hidden;
+}
+
+.past-tests-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-5);
+  margin: var(--space-4) 0 var(--space-3);
+}
+
+.past-tests-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  color: var(--ink2);
+  font: var(--text-fine) var(--font-measured);
+  list-style: none;
+}
+
+.past-tests-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.past-tests-tones {
+  display: flex;
+}
+
+.past-tests-swatch {
+  flex: none;
+  width: 22px;
+  height: 14px;
+  background-color: color-mix(in srgb, var(--ink) var(--share, 0%), var(--plate));
+}
+
+.past-tests-swatch.is-above,
+.past-tests-swatch.is-below {
+  background-color: color-mix(in srgb, var(--miss) var(--share), var(--plate));
+}
+
+.past-tests-swatch.is-above {
+  background-image: var(--hatch-above);
+}
+
+.past-tests-swatch.is-below {
+  background-image: var(--hatch);
+}
+
+.past-tests-controls,
+.past-tests-turns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.past-tests-controls {
+  margin-left: auto;
+}
+
+/* Without room beside the legend the turning buttons lie over the empty top of the relief, and
+   appear when the map has moved out from under them. */
+.past-tests.is-tight .past-tests-bar {
+  position: relative;
+}
+
+.past-tests.is-tight .past-tests-turns {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  flex-wrap: nowrap;
+  opacity: 0;
+}
+
+.past-tests.is-tight.is-relief .past-tests-turns {
+  opacity: 1;
+  transition: opacity var(--time-press) ease-out 700ms;
+}
+
+.past-tests.is-tight .past-tests-turns .button {
+  background: var(--page);
+}
+
+.past-tests.is-narrow .past-tests-controls {
+  margin-left: 0;
+}
+
+.past-tests.is-narrow .past-tests-turns {
+  left: 0;
+  gap: var(--space-1);
+}
+
+.past-tests.is-narrow .past-tests-turns .button {
+  flex: 1 1 auto;
+  padding-inline: var(--space-1);
+}
+
+.past-tests.is-narrow .past-tests-long,
+.past-tests:not(.is-narrow) .past-tests-short,
+.past-tests-count {
+  display: none;
+}
+
+.past-tests .button.is-waiting {
+  visibility: hidden;
+}
+
+.past-tests :focus-visible {
+  outline: 2px solid var(--mark);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+
+.past-tests-stage {
+  position: relative;
+  overflow: hidden;
+}
+
+.past-tests-stage > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* A finger may still scroll the page up and down over the figure. */
+.past-tests-axes {
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.past-tests-axes[tabindex] {
+  cursor: grab;
+}
+
+.past-tests-axes[tabindex]:active {
+  cursor: grabbing;
+}
+
+.past-tests-axes:focus-visible {
+  outline-offset: -2px;
+}
+
+.past-tests-time {
+  position: relative;
+  height: var(--target);
+}
+
+.past-tests-blocks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.past-tests-blocks .is-filled {
+  fill: var(--ink2);
+  stroke: var(--ink2);
+}
+
+.past-tests-blocks .is-open {
+  fill: var(--page);
+  stroke: var(--ink2);
+}
+
+.past-tests-blocks .is-reach {
+  fill: var(--ink);
+}
+
+.past-tests.has-choice .past-tests-blocks .is-reach {
+  fill: var(--mark);
+}
+
+.past-tests-slider {
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+}
+
+.past-tests-slider::-webkit-slider-runnable-track {
+  height: 28px;
+}
+
+.past-tests-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 28px;
+  border: 2px solid var(--page);
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--ink);
+}
+
+.past-tests-slider::-moz-range-track {
+  height: 28px;
+  background: transparent;
+}
+
+.past-tests-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 14px;
+  height: 28px;
+  border: 2px solid var(--page);
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--ink);
+}
+
+.past-tests.has-choice .past-tests-slider::-webkit-slider-thumb {
+  background: var(--mark);
+}
+
+.past-tests.has-choice .past-tests-slider::-moz-range-thumb {
+  background: var(--mark);
+}
+
+.past-tests-overlap,
+.past-tests-status {
+  max-width: 78ch;
+  color: var(--ink2);
+  font: var(--text-fine) var(--font-measured);
+}
+
+.past-tests .past-tests-status:not(:empty) {
+  margin-top: var(--space-2);
+}
+
+.past-tests-story {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 60ch);
+  align-items: start;
+  gap: var(--space-5) var(--space-6);
+  margin-top: var(--space-5);
+  padding: var(--space-4) 0;
+  border-block: 1px solid var(--rule);
+}
+
+.past-tests-picture {
+  display: block;
+  width: 100%;
+  background: var(--plate);
+}
+
+.past-tests-halo,
+.past-tests-edge,
+.past-tests-casing,
+.past-tests-inside,
+.past-tests-outside {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.past-tests-halo,
+.past-tests-casing {
+  stroke: var(--plate);
+  stroke-width: 5;
+}
+
+.past-tests-halo {
+  stroke-width: 4;
+  opacity: 0.85;
+}
+
+.past-tests-edge {
+  stroke: var(--ink);
+  stroke-width: 1.75;
+  stroke-linecap: butt;
+}
+
+.past-tests-inside {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.past-tests-outside {
+  stroke: var(--miss);
+  stroke-width: 3;
+}
+
+.past-tests-dot {
+  fill: var(--mark);
+  stroke: var(--plate);
+  stroke-width: 2;
+}
+
+/* Room for the longest story, so the table does not move while the reader picks tests. */
+.past-tests-story > div {
+  min-height: 6lh;
+}
+
+.past-tests-story h3 {
+  font: 600 var(--text-body) var(--font-measured);
+}
+
+.past-tests .past-tests-story p {
+  min-height: 1lh;
+  margin-top: var(--space-1);
+  color: var(--ink2);
+}
+
+.past-tests-numbers {
+  margin-top: var(--space-5);
+}
+
+.past-tests-scroll {
+  container-type: inline-size;
+}
+
+.past-tests-table th,
+.past-tests-table td {
+  padding-right: var(--space-4);
+}
+
+.past-tests-table thead th {
+  vertical-align: bottom;
+}
+
+.past-tests-table tfoot th,
+.past-tests-table tfoot td,
+.past-tests-table td:last-child {
+  font-weight: 700;
+}
+
+.past-tests-table tfoot th,
+.past-tests-table tfoot td {
+  border-bottom: 0;
+}
+
+@media (max-width: 1000px) {
+  .past-tests-story > div {
+    min-height: 7.4lh;
+  }
+}
+
+@media (max-width: 720px) {
+  .past-tests-story {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .past-tests-picture {
+    max-width: 420px;
+  }
+
+  .past-tests-table th,
+  .past-tests-table td {
+    padding-right: var(--space-2);
+  }
+}
+
+/* Every hold rate stays on the screen of a small phone, and the number of tests behind it too. */
+@container (max-width: 640px) {
+  .past-tests-table th {
+    white-space: normal;
+  }
+
+  .past-tests-table th:first-child {
+    min-width: 5.4em;
+  }
+}
+
+@container (max-width: 350px) {
+  .past-tests-table {
+    font-size: 0.875rem;
+  }
+
+  .past-tests-table th,
+  .past-tests-table td {
+    padding-right: 5px;
+  }
+
+  .past-tests-table tr > :first-child {
+    min-width: 5em;
+  }
+}
+
+@container (max-width: 310px) {
+  .past-tests-table tr > :nth-child(2) {
+    display: none;
+  }
+
+  .past-tests-count {
+    display: block;
+    color: var(--ink2);
+    font-weight: 400;
+  }
+}
+
+/* The figure says what it means in its own colours. It brings its own ground, because the theme that a
+   reader chose can be the opposite of the colours of the system. */
+@media (forced-colors: active) {
+  .past-tests-legend,
+  .past-tests-stage,
+  .past-tests-time {
+    forced-color-adjust: none;
+    background: var(--page);
+  }
+
+  .past-tests-picture {
+    forced-color-adjust: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .past-tests.is-tight.is-relief .past-tests-turns {
+    transition: none;
+  }
+}
+
+.past-tests.is-printing {
+  color-scheme: light;
+}
+
+@media print {
+  .past-tests-controls,
+  .past-tests-slider,
+  .past-tests-status {
+    display: none;
+  }
+
+  .past-tests-stage,
+  .past-tests-swatch,
+  .past-tests-blocks,
+  .past-tests-picture {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .past-tests-stage,
+  .past-tests-story,
+  .past-tests-table {
+    break-inside: avoid;
+  }
+
+  .past-tests-story > div {
+    min-height: 0;
+  }
+}

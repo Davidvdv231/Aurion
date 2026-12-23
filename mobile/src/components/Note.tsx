@@ -1,53 +1,49 @@
 import React from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 
+import { Copy, Heading } from "@/components/Copy";
+import { Icon } from "@/components/Icon";
 import { makeStyles } from "@/theme/theme";
 
 interface NoteProps {
-  tone?: "neutral" | "warning" | "error";
-  lead?: string;
-  children: React.ReactNode;
+  title: string;
+  children?: React.ReactNode;
+  testID?: string;
 }
 
-// A ruled aside for fallbacks and warnings; the tone is carried by an icon as well as color.
-export function Note({ tone = "neutral", lead, children }: NoteProps) {
+/** Something that has to be read before the rest. */
+export function Note({ title, children, testID }: NoteProps) {
   const styles = useStyles();
   return (
-    <View
-      style={[styles.note, tone === "warning" && styles.warning, tone === "error" && styles.error]}
-      accessibilityRole={tone === "neutral" ? undefined : "alert"}
-    >
-      <Text style={styles.text}>
-        {tone === "neutral" ? null : "⚠︎  "}
-        {lead ? <Text style={styles.lead}>{lead} </Text> : null}
-        {children}
-      </Text>
+    <View style={styles.note} testID={testID}>
+      <View style={styles.sign}><Icon name="notice" size={18} /></View>
+      <View style={styles.body}>
+        <Heading level={3} size="body">{title}</Heading>
+        {typeof children === "string" ? <Copy size="small" tone="ink2">{children}</Copy> : children}
+      </View>
     </View>
   );
 }
 
 const useStyles = makeStyles((theme) => ({
   note: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderLeftWidth: 3,
-    borderLeftColor: theme.colors.rule,
-    backgroundColor: theme.colors.hover,
+    flexDirection: "row",
+    gap: theme.space.md,
+    padding: theme.space.lg,
+    borderRadius: theme.radius,
+    backgroundColor: theme.colors.plate,
   },
-  warning: {
-    borderLeftColor: theme.colors.warning,
-    backgroundColor: theme.colors.warningWash,
+  sign: {
+    width: 22,
+    height: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1.7,
+    borderColor: theme.colors.ink,
+    borderRadius: theme.radius,
   },
-  error: {
-    borderLeftColor: theme.colors.down,
-    backgroundColor: theme.colors.errorWash,
-  },
-  text: {
-    ...theme.text.small,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink,
-  },
-  lead: {
-    fontFamily: theme.fonts.sansSemiBold,
+  body: {
+    flex: 1,
+    gap: theme.space.sm,
   },
 }));

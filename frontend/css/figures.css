@@ -1,0 +1,657 @@
+/* The figures. Colours come from tokens.css, so a theme switch needs no redraw. */
+
+/* The plate */
+.plate-stage {
+  position: relative;
+  /* 450 px, and higher when the reader has larger text. */
+  height: 28.125rem;
+  /* A finger moving sideways reads the figure; moving up or down scrolls the page. */
+  touch-action: pan-y;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.plate-stage:focus {
+  outline: 0;
+}
+
+.plate-stage:focus-visible {
+  outline: 2px solid var(--mark);
+  outline-offset: 6px;
+  border-radius: var(--radius);
+}
+
+.plate-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.plate-svg path, .plate-svg line {
+  fill: none;
+}
+
+.plate-cross, .plate-fine {
+  stroke: var(--ink3);
+  stroke-width: 1;
+}
+
+.plate-cross {
+  opacity: 0.6;
+}
+
+.ink-stop {
+  stop-color: var(--ink);
+}
+
+.plate-past, .plate-ink {
+  stroke: var(--ink);
+  stroke-width: 2.25;
+  stroke-linejoin: round;
+}
+
+/* A clear edge around a line, so it can be seen on dark and on pale ink. */
+.plate-halo {
+  stroke: var(--plate);
+  stroke-width: 5.5;
+  opacity: 0.85;
+}
+
+.plate-halo-last {
+  stroke-width: 4;
+}
+
+.plate-last {
+  stroke-width: 1;
+}
+
+.plate-untested .plate-halo-high, .plate-untested .plate-halo-low {
+  stroke-width: 3.5;
+}
+
+.plate-untested .plate-high, .plate-untested .plate-low {
+  stroke-width: 1;
+}
+
+.plate-pick {
+  stroke: var(--mark);
+}
+
+.plate-dot {
+  fill: var(--ink);
+  stroke: var(--plate);
+  stroke-width: 2;
+}
+
+.plate-finder {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+/* Pixels of the layout, which is scaled as a whole when the reader has larger text. */
+.plate-labels text {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  fill: var(--ink2);
+  paint-order: stroke;
+  stroke: var(--plate);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.plate-labels .plate-strong {
+  font-weight: 700;
+  fill: var(--ink);
+}
+
+.plate-labels .plate-estimate, .plate-labels .plate-estimate-small {
+  font-family: var(--font-estimate);
+  font-size: 32px;
+  font-weight: 300;
+  letter-spacing: -0.01em;
+  fill: var(--ink);
+}
+
+.plate-labels .plate-estimate-small {
+  font-size: 20px;
+}
+
+.plate-end-pick text, .plate-end-pick .plate-strong {
+  fill: var(--mark);
+}
+
+.plate-reading-halo {
+  stroke: var(--plate);
+  stroke-width: 4;
+  opacity: 0.8;
+}
+
+.plate-reading-rule {
+  stroke: var(--mark);
+  stroke-width: 1.5;
+}
+
+.plate-reading-dot {
+  fill: var(--mark);
+  stroke: var(--plate);
+  stroke-width: 2;
+}
+
+.plate-readout {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  padding: 12px var(--space-4) 9px;
+  border-radius: var(--radius);
+  background: var(--page);
+  box-shadow: var(--float-shadow);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.plate-readout-day {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.plate-readout dl div {
+  display: grid;
+  grid-template-columns: 76px auto;
+  justify-content: start;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.plate-readout dt {
+  color: var(--ink2);
+}
+
+.plate-readout dd {
+  white-space: nowrap;
+}
+
+.plate-readout [data-kind="main"] dd {
+  font: 300 1.375rem/1.3 var(--font-estimate);
+}
+
+@media (max-width: 640px) {
+  .plate-stage {
+    height: min(23.25rem, 465px);
+  }
+}
+
+/* One hundred tests */
+.tally {
+  width: 100%;
+  height: 28px;
+  overflow: visible;
+}
+
+.tally-mark {
+  fill: var(--ink);
+  transform-origin: 0 28px;
+  transition: transform var(--time-settle) var(--ease-out);
+}
+
+.tally-mark[data-day="missed"] {
+  fill: var(--miss);
+  transform: scaleY(0.43);
+}
+
+.tally-gap {
+  fill: var(--page);
+}
+
+.tally-target {
+  fill: var(--ink);
+}
+
+/* The rows of the market */
+.mini {
+  position: relative;
+  overflow: hidden;
+}
+
+/* All minis share one scale. What does not fit fades out, so it reads as going on. */
+.mini-svg {
+  position: absolute;
+  inset: 0;
+  -webkit-mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 14px), transparent);
+}
+
+.mini-ink {
+  fill: var(--ink);
+}
+
+.mini-past {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+/* Small figures of similar periods */
+.similar-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+  padding-bottom: var(--space-4);
+}
+
+.similar-bar p {
+  flex: 1 1 32ch;
+  max-width: 62ch;
+}
+
+/* Touch screens have no arrow keys to speak of. */
+@media (pointer: coarse) {
+  .with-keys {
+    display: none;
+  }
+}
+
+.similar-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+  gap: var(--space-2);
+}
+
+.similar-pick {
+  display: grid;
+  width: 100%;
+  padding: 10px var(--space-3) 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--plate);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--time-quick) var(--ease-out);
+}
+
+.similar-pick:hover {
+  background: color-mix(in srgb, var(--ink) 7%, var(--plate));
+}
+
+.similar-pick[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--mark);
+}
+
+.similar-figure {
+  width: 100%;
+  height: 48px;
+  margin-bottom: var(--space-2);
+  overflow: visible;
+}
+
+.similar-zero, .similar-path {
+  fill: none;
+}
+
+.similar-zero {
+  stroke: var(--ink3);
+  stroke-width: 1;
+}
+
+.similar-path {
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.similar-pick[aria-pressed="true"] .similar-path {
+  stroke: var(--mark);
+  stroke-width: 2.25;
+}
+
+.similar-outcome {
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.similar-date {
+  font-size: 0.875rem;
+  line-height: 1.3;
+  color: var(--ink2);
+}
+
+@media (max-width: 640px) {
+  .similar-list {
+    grid-template-columns: none;
+    grid-auto-columns: 146px;
+    grid-auto-flow: column;
+    margin-inline: calc(var(--gutter) * -1);
+    padding: 3px var(--gutter) var(--space-2);
+    overflow-x: auto;
+    scroll-padding-inline: var(--gutter);
+    scroll-snap-type: x proximity;
+  }
+
+  .similar-list li {
+    scroll-snap-align: start;
+  }
+}
+
+/* Bars from zero: the two middles, and daily moves */
+.comparison, .drivers {
+  display: grid;
+  gap: var(--space-6) var(--space-7);
+  container-type: inline-size;
+}
+
+.comparison h3, .drivers h3 {
+  font-size: 1.0625rem;
+  line-height: 1.3;
+}
+
+.comparison .checks {
+  margin-top: var(--space-3);
+}
+
+.comparison .sub, .drivers .sub {
+  max-width: 62ch;
+}
+
+.miss dl, .driver dl {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.miss, .driver {
+  --name-width: 150px;
+  --number-width: 150px;
+}
+
+.miss-row {
+  display: grid;
+  grid-template-columns: var(--name-width) minmax(0, 1fr);
+  align-items: center;
+}
+
+.miss-row dd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--number-width);
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.miss-served {
+  display: block;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  color: var(--ink2);
+}
+
+.miss-track {
+  position: relative;
+  height: 14px;
+  background: linear-gradient(var(--ink3), var(--ink3)) left / 1px 100% no-repeat;
+}
+
+.miss-bar, .miss-extra {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--ink);
+}
+
+.miss-extra {
+  border-left: 2px solid var(--page);
+  background: var(--miss);
+}
+
+.miss-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.miss-axis {
+  position: relative;
+  height: 24px;
+  margin: 6px calc(var(--number-width) + var(--space-3)) 0 var(--name-width);
+  font-size: 0.875rem;
+  color: var(--ink2);
+}
+
+.miss-axis span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.direction-scale {
+  width: 100%;
+  height: 14px;
+  margin-block: var(--space-3) var(--space-2);
+}
+
+.direction-all { fill: var(--rule); }
+.direction-right { fill: var(--ink); }
+.direction-gap { fill: var(--page); }
+.direction-coin { fill: var(--ink); }
+
+.driver-value {
+  margin-top: var(--space-2);
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.rank {
+  width: 100%;
+  height: 20px;
+  margin-top: var(--space-3);
+}
+
+.rank-wedge { fill: var(--rule); }
+.rank-mark { fill: var(--ink); }
+
+.rank-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.875rem;
+  color: var(--ink2);
+}
+
+/* Narrow because of the screen, the column or the paper: names go above their bars. */
+@container (max-width: 520px) {
+  .miss, .driver {
+    --name-width: 0px;
+    --number-width: 142px;
+  }
+
+  .miss-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .miss-served {
+    display: inline;
+    margin-left: var(--space-2);
+  }
+}
+
+/* Every day as a table */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-scroll caption {
+  padding-block: var(--space-2) var(--space-4);
+  text-align: left;
+  color: var(--ink2);
+}
+
+/* The words stay in view and wrap, however wide the table is. */
+.table-scroll caption span {
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  max-width: min(62ch, 100vw - 2 * var(--gutter));
+}
+
+.table-scroll th, .table-scroll td {
+  padding: 9px var(--space-5) 6px 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.table-scroll th:last-child, .table-scroll td:last-child {
+  padding-right: 0;
+}
+
+.table-scroll th {
+  font-weight: 500;
+}
+
+.table-scroll thead th {
+  color: var(--ink2);
+}
+
+.table-scroll th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--page);
+  text-align: left;
+}
+
+.table-scroll .table-main {
+  font-weight: 700;
+}
+
+/* What the marks of the plate mean */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-7);
+  padding-top: var(--space-3);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--ink2);
+}
+
+.legend li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  max-width: 48ch;
+}
+
+.key {
+  flex: none;
+  width: 48px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.key-line {
+  background: linear-gradient(var(--ink), var(--ink)) center / 100% 2px no-repeat;
+}
+
+.key-tone {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ink) 18%, var(--plate)) 0 25%, color-mix(in srgb, var(--ink) 38%, var(--plate)) 0 50%, color-mix(in srgb, var(--ink) 62%, var(--plate)) 0 75%, var(--ink) 0);
+}
+
+.key-edge {
+  background: repeating-linear-gradient(90deg, var(--ink) 0 12px, transparent 12px 18px) center / 100% 2.5px no-repeat;
+}
+
+.key-untested {
+  background: linear-gradient(var(--ink), var(--ink)) center / 100% 1px no-repeat;
+}
+
+/* The mark, while a forecast is being made */
+.working {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.working path {
+  animation: develop 1.6s steps(1) infinite;
+}
+
+.working path:nth-child(2) { animation-delay: 0.2s; }
+.working path:nth-child(3) { animation-delay: 0.4s; }
+.working path:nth-child(4) { animation-delay: 0.6s; }
+.working path:nth-child(5) { animation-delay: 0.8s; }
+
+@keyframes develop {
+  0% { opacity: 1; }
+  62%, 100% { opacity: 0.2; }
+}
+
+/* The checks of similar periods, in a notice and under a comparison */
+.checks {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.check-text {
+  color: var(--ink2);
+}
+
+.checks li {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.checks .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  stroke-width: 2.2;
+}
+
+/* On the line of the text of the checks, past their icon. */
+.checks + .actions {
+  margin: var(--space-3) 0 0 calc(20px + var(--space-2));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tally-mark, .similar-pick {
+    transition: none;
+  }
+}
+
+/* Drawings lose their colours here, so they take the colours of the system themselves. */
+@media (forced-colors: active) {
+  .plate-stage, .tally, .mini, .similar-pick, .comparison, .drivers, .key, .held-bar {
+    --page: Canvas;
+    --plate: Canvas;
+    --ink: CanvasText;
+    --ink2: CanvasText;
+    --ink3: CanvasText;
+    --rule: GrayText;
+    --mark: Highlight;
+    --miss: GrayText;
+    forced-color-adjust: none;
+    color: CanvasText;
+  }
+
+  .similar-pick, .plate-readout {
+    border: 1px solid CanvasText;
+  }
+
+  .similar-pick:focus-visible, .plate-stage:focus-visible {
+    outline-color: Highlight;
+  }
+}

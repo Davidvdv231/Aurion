@@ -2,30 +2,18 @@
   "id": "/",
   "name": "Aurion",
   "short_name": "Aurion",
-  "description": "Stock and crypto price forecasting with statistical and ML analysis.",
+  "description": "How far a stock or coin could move, and how often that range held before.",
+  "lang": "en",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#fcfcfb",
-  "theme_color": "#fcfcfb",
+  "background_color": "#e6ebe8",
+  "theme_color": "#e6ebe8",
+  "categories": ["finance"],
   "icons": [
-    {
-      "src": "/icons/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-512-maskable.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
-    }
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/symbol-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/symbol-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/symbol-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

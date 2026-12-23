@@ -1,271 +1,106 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#fcfcfb" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1a1a19" media="(prefers-color-scheme: dark)" />
-    <title>Aurion · Forecasts that say when they don't know</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Aurion</title>
+    <meta name="description" content="How far could a stock or coin move, and how often has that range held? Market forecasting that tells you when it doesn't know." />
+    <meta name="theme-color" content="#e6ebe8" media="(prefers-color-scheme: light)" data-scheme="light" />
+    <meta name="theme-color" content="#191417" media="(prefers-color-scheme: dark)" data-scheme="dark" />
+    <script src="/js/theme.js"></script>
+    <link rel="preload" href="/fonts/overpass-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/averia-serif-libre-light.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/base.css" />
+    <link rel="stylesheet" href="/css/app.css" />
+    <link rel="stylesheet" href="/css/figures.css" />
+    <link rel="stylesheet" href="/css/print.css" media="print" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
-    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css" />
-    <script src="/vendor/chart.umd.min.js" defer integrity="sha384-XcdcwHqIPULERb2yDEM4R0XaQKU3YnDsrTmjACBZyfdVVqjh6xQ4/DCMd7XLcA6Y" crossorigin="anonymous"></script>
-    <script src="/app.js" defer></script>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icons/symbol-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/icons/symbol-180.png" />
+    <link rel="modulepreload" href="/js/announce.js" />
+    <link rel="modulepreload" href="/js/api.js" />
+    <link rel="modulepreload" href="/js/components/failure.js" />
+    <link rel="modulepreload" href="/js/components/icons.js" />
+    <link rel="modulepreload" href="/js/components/notice.js" />
+    <link rel="modulepreload" href="/js/components/search.js" />
+    <link rel="modulepreload" href="/js/contract.js" />
+    <link rel="modulepreload" href="/js/dom.js" />
+    <link rel="modulepreload" href="/js/early.js" />
+    <link rel="modulepreload" href="/js/failures.js" />
+    <link rel="modulepreload" href="/js/matching.js" />
+    <link rel="modulepreload" href="/js/opening-moment.js" />
+    <link rel="modulepreload" href="/js/router.js" />
+    <link rel="modulepreload" href="/js/storage.js" />
+    <link rel="modulepreload" href="/js/styles.js" />
+    <link rel="modulepreload" href="/js/updates.js" />
+    <script type="module" src="/js/main.js"></script>
   </head>
   <body>
-    <header class="masthead">
-      <div class="wrap masthead-inner">
-        <a class="wordmark" href="/">Aurion</a>
-        <p class="tagline">Forecasts that say when they don't know.</p>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch colour theme" title="Switch colour theme">
-          <svg id="theme-icon-dark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-            <circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"/>
+    <a class="skip" href="#main">Skip to the content</a>
+
+    <header class="top">
+      <div class="wrap top-inner">
+        <a class="brand" href="#/" aria-label="Aurion, to the market">
+          <svg class="brand-symbol" viewBox="0 0 26 26" aria-hidden="true" focusable="false">
+            <path d="M1.6 12h7v2h-7zM10.2 9h4.25v8H10.2zM15.85 6.5h2.615v13H15.85zM19.865 3.5h1.789v19h-1.789zM23.054 0h1.308v26h-1.308z" />
           </svg>
-          <svg id="theme-icon-light" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-            <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/>
+          <svg class="brand-word" viewBox="0 0 172 48" aria-hidden="true" focusable="false">
+            <path stroke-width="6.4" d="M3.4 44 15.6 5.2h1.8L29.6 44M8.4 31.6h16.2" />
+            <path stroke-width="5.4" d="M40.7 16v16.2a7.6 7.6 0 0 0 7.6 9.2c5 0 8.6-3.6 8.6-9M56.9 16v28" />
+            <path stroke-width="4.5" d="M69.3 44V16M69.3 28.6c0-6.6 4-10.6 11-10.6" />
+            <path stroke-width="3.8" d="M89.4 16v28" />
+            <ellipse stroke-width="3.1" cx="112.6" cy="30" rx="13.6" ry="12.9" />
+            <path stroke-width="2.5" d="M138.4 44V16M138.4 29.6c0-7.6 5-12.5 12.6-12.5s12.6 4.9 12.6 12.5V44" />
+            <circle cx="89.4" cy="7" r="3.1" />
           </svg>
+        </a>
+
+        <form id="search" class="search" role="search" data-testid="search" novalidate>
+          <label class="visually-hidden" for="search-input">Search a stock, fund or coin</label>
+          <svg class="search-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m12.7 12.7 4.8 4.8" /></svg>
+          <input id="search-input" type="text" inputmode="search" enterkeyhint="go" maxlength="30" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Search a stock, fund or coin" role="combobox" aria-expanded="false" aria-controls="search-list" aria-autocomplete="list" aria-describedby="search-hint" />
+          <div class="search-panel">
+            <p id="search-hint" class="search-hint" hidden></p>
+            <ul id="search-list" role="listbox" aria-label="Matches" hidden></ul>
+          </div>
+        </form>
+
+        <nav class="top-nav" aria-label="Main">
+          <a href="#/" data-view="market">Market</a>
+          <a href="#/how" data-view="how">How it works</a>
+        </nav>
+        <button id="theme" class="button button-icon button-quiet" type="button">
+          <svg viewBox="0 0 22 22" aria-hidden="true" focusable="false"><path class="theme-ink" d="M4 4h7v14H4z" /><path class="theme-line" d="M11 4.75h6.25v12.5H11" /></svg>
         </button>
       </div>
     </header>
 
-    <main class="wrap">
-      <section class="query" aria-labelledby="query-heading">
-        <h1 id="query-heading" class="sr-only">Run a forecast</h1>
-        <form id="predict-form" class="query-form" data-testid="predict-form">
-          <div class="query-sentence">
-            <span>Forecast</span>
-            <span class="autocomplete-wrap">
-              <label class="sr-only" for="symbol">Ticker symbol</label>
-              <input
-                id="symbol"
-                name="symbol"
-                class="field field--symbol"
-                type="text"
-                value="AAPL"
-                maxlength="20"
-                autocomplete="off"
-                autocapitalize="characters"
-                spellcheck="false"
-                placeholder="AAPL"
-                role="combobox"
-                aria-expanded="false"
-                aria-autocomplete="list"
-                aria-controls="ticker-suggestions"
-                aria-haspopup="listbox"
-                required
-              />
-              <ul
-                id="ticker-suggestions"
-                class="suggestions"
-                role="listbox"
-                aria-label="Ticker suggestions"
-                hidden
-              ></ul>
-            </span>
-            <span>as</span>
-            <span class="toggle" id="asset-type-control" role="group" aria-label="Market">
-              <button type="button" class="seg-btn active" data-value="stock" aria-pressed="true">a stock</button><span class="toggle-sep" aria-hidden="true">/</span><button type="button" class="seg-btn" data-value="crypto" aria-pressed="false">crypto</button>
-            </span>
-            <input type="hidden" id="asset-type" name="asset_type" value="stock" />
-            <span>over the next</span>
-            <span class="horizon">
-              <output id="horizon-value" for="horizon" class="horizon-value">30 days</output>
-              <label class="sr-only" for="horizon">Forecast horizon in days</label>
-              <input id="horizon" name="horizon" type="range" min="7" max="45" value="30" />
-            </span>
-            <span>using the</span>
-            <span class="toggle" id="engine-control" role="group" aria-label="Forecast model">
-              <button type="button" class="seg-btn active" data-value="ml" aria-pressed="true">ML analog</button><span class="toggle-sep" aria-hidden="true">/</span><button type="button" class="seg-btn" data-value="stat" aria-pressed="false">statistical</button>
-            </span>
-            <input type="hidden" id="engine" name="engine" value="ml" />
-            <span>model, priced in</span>
-            <label class="sr-only" for="display-currency">Display currency</label>
-            <select id="display-currency" name="display_currency" class="field field--select">
-              <option value="USD" selected>USD</option>
-              <option value="EUR">EUR</option>
-              <option value="GBP">GBP</option>
-              <option value="JPY">JPY</option>
-              <option value="CHF">CHF</option>
-              <option value="CAD">CAD</option>
-              <option value="AUD">AUD</option>
-            </select>
-          </div>
-          <div class="query-actions">
-            <button id="submit-btn" type="submit" class="btn-run" data-testid="predict-submit">
-              <span class="btn-text">Run forecast</span>
-              <span class="btn-loader" hidden><span class="spinner" aria-hidden="true"></span>Running</span>
-            </button>
-            <p id="status" class="global-status" role="status" aria-live="polite"></p>
-          </div>
-        </form>
-      </section>
-
-      <nav class="shortcuts" aria-label="Quick picks">
-        <div class="shortcut-row">
-          <h2 id="top-title" class="shortcut-label">Trending stocks</h2>
-          <div id="top-assets" class="shortcut-list" aria-live="polite">
-            <div class="skeleton-chips">
-              <div class="skeleton-chip"></div>
-              <div class="skeleton-chip"></div>
-              <div class="skeleton-chip"></div>
-              <div class="skeleton-chip"></div>
-            </div>
-          </div>
+    <main id="main" tabindex="-1">
+      <div class="wrap market-head">
+        <div id="market-title">
+          <h1 tabindex="-1">Market</h1>
+          <p class="lead">How far each price could move in the next 30 trading days, and how often such a range held.</p>
+          <p class="sub">The widest range comes first. Nothing is sorted by gain.</p>
         </div>
-        <div class="shortcut-row">
-          <h2 class="shortcut-label">Watchlist</h2>
-          <div id="watchlist-items" class="shortcut-list">
-            <p class="empty-hint">Nothing saved yet.</p>
-          </div>
-        </div>
-      </nav>
-
-      <div id="results" class="results">
-        <section id="chart-empty" class="intro" aria-labelledby="intro-heading">
-          <h2 id="intro-heading" class="section-label">How to read a forecast</h2>
-          <p>
-            You get a price path with a range around it. The range matters as much as the line: a wide
-            range means the model is unsure, and Aurion will not hide that.
-          </p>
-          <p>
-            The ML analog model only answers when it beats a simple statistical baseline on recent
-            history. When it doesn't, you see the baseline instead, together with the reason.
-          </p>
-        </section>
-
-        <article id="signal-card" class="result" data-testid="signal-card" hidden>
-          <header class="result-head">
-            <div>
-              <h2 class="result-symbol" id="signal-symbol" data-testid="signal-symbol">-</h2>
-              <p class="result-model" id="signal-engine">-</p>
-            </div>
-            <button id="watchlist-add" class="btn-quiet" type="button" hidden>Add to watchlist</button>
-          </header>
-
-          <p id="degraded-badge" class="note note--warning" data-testid="degraded-badge" hidden></p>
-          <p id="data-warnings" class="note note--warning" data-testid="data-warnings" role="status" hidden></p>
-
-          <div class="hero">
-            <p class="hero-label">Expected price in <span id="hero-horizon">30 days</span></p>
-            <p class="hero-value" id="metric-expected" data-testid="metric-expected">-</p>
-            <p class="hero-delta">
-              <span id="metric-return" class="delta">-</span>
-              <span class="hero-from">from the last close of <span id="metric-price">-</span> <span class="currency-tag" id="currency-tag"></span></span>
-            </p>
-          </div>
-
-          <dl class="facts">
-            <div class="fact"><dt>Outlook</dt><dd id="signal-badge">-</dd></div>
-            <div class="fact"><dt>Trend</dt><dd id="metric-trend">-</dd></div>
-            <div class="fact">
-              <dt>Confidence</dt>
-              <dd class="confidence">
-                <span class="meter" id="confidence-fill" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span id="confidence-value" data-testid="confidence-value">-</span>
-              </dd>
-            </div>
-            <div class="fact"><dt>Data and model</dt><dd id="source-badge" class="mono" data-testid="source-badge">-</dd></div>
-          </dl>
-        </article>
-
-        <figure id="chart-figure" class="chart-figure" hidden>
-          <figcaption id="chart-header" class="chart-head">
-            <span id="chart-title" class="chart-title">-</span>
-            <span id="chart-subtitle" class="chart-subtitle"></span>
-          </figcaption>
-          <div class="chart-controls">
-            <ul class="legend" aria-label="Legend">
-              <li><span class="key key--history" aria-hidden="true"></span>Daily close</li>
-              <li><span class="key key--forecast" aria-hidden="true"></span>Forecast</li>
-              <li><span class="key key--band" aria-hidden="true"></span>Forecast range</li>
-            </ul>
-            <div class="range-control" id="range-control" role="group" aria-label="History shown">
-              <button type="button" class="range-btn" data-range="3m" aria-pressed="false">3M</button>
-              <button type="button" class="range-btn active" data-range="6m" aria-pressed="true">6M</button>
-              <button type="button" class="range-btn" data-range="1y" aria-pressed="false">1Y</button>
-              <button type="button" class="range-btn" data-range="all" aria-pressed="false">All</button>
-            </div>
-          </div>
-          <div class="chart-canvas-wrap" id="chart-canvas-wrap">
-            <canvas id="stock-chart" role="img" aria-label="Price history and forecast chart. The same forecast values are available as a table below." hidden></canvas>
-            <div id="chart-tooltip" class="chart-tooltip" aria-hidden="true" hidden></div>
-          </div>
-          <details class="table-view">
-            <summary>Show the forecast as a table</summary>
-            <div class="table-scroll">
-              <table>
-                <thead>
-                  <tr><th scope="col">Date</th><th scope="col">Forecast</th><th scope="col">Low</th><th scope="col">High</th></tr>
-                </thead>
-                <tbody id="forecast-table-body"></tbody>
-              </table>
-            </div>
-          </details>
-        </figure>
-
-        <p id="chart-fallback" class="note note--error" data-testid="chart-fallback" hidden></p>
-
-        <div class="notes">
-          <section id="eval-row" class="backtest" data-testid="evaluation-row" aria-labelledby="backtest-heading" hidden>
-            <h3 id="backtest-heading" class="section-label">How this forecast did on recent history</h3>
-            <dl class="backtest-list">
-              <div><dt>Direction called correctly</dt><dd id="eval-dir">-</dd></div>
-              <div><dt>Mean absolute error</dt><dd id="eval-mae">-</dd></div>
-              <div><dt>Mean absolute % error</dt><dd id="eval-mape">-</dd></div>
-              <div><dt>% error of a no-change guess</dt><dd id="eval-no-change">-</dd></div>
-              <div><dt>Beats a no-change guess</dt><dd id="eval-beats" data-testid="eval-beats">-</dd></div>
-              <div><dt>Validation windows</dt><dd id="eval-windows">-</dd></div>
-            </dl>
-            <p id="eval-note" class="note eval-note" data-testid="eval-note" hidden>
-              On recent history this forecast missed by more than simply assuming the price stays where
-              it is. Read its direction as a guess and lean on the range.
-            </p>
-          </section>
-
-          <section id="explanation-card" class="explanation" data-testid="explanation-card" hidden>
-            <h3 class="section-label">
-              <button class="explanation-toggle" id="explanation-toggle" type="button" aria-expanded="true" aria-controls="explanation-body">
-                How today's pattern differs from its closest analogs
-                <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-              </button>
-            </h3>
-            <div class="explanation-body" id="explanation-body">
-              <p class="fine" id="explanation-source" data-testid="explanation-source"></p>
-              <p class="note" id="explanation-note" data-testid="explanation-note" hidden></p>
-              <p class="narrative" id="explanation-narrative"></p>
-              <div class="diverging" aria-hidden="true">
-                <span>Lower than analogs</span><span>Higher than analogs</span>
-              </div>
-              <ul class="features" id="explanation-features"></ul>
-              <p class="fine" id="explanation-analog"></p>
-            </div>
-          </section>
-        </div>
-
-        <p id="disclaimer" class="fine disclaimer" hidden></p>
       </div>
+      <noscript><p class="wrap prose">Aurion calculates and draws in your browser. Turn on JavaScript to use it.</p></noscript>
     </main>
 
-    <footer class="colophon">
-      <div class="wrap">
-        <p>Aurion provides market analysis, not financial advice. Forecasts are statistical estimates, and past performance does not guarantee future results.</p>
+    <footer class="foot">
+      <div class="wrap foot-inner">
+        <p>Market analysis, not financial advice.</p>
       </div>
     </footer>
 
-    <!-- Persistent SW update banner (shown only when a new bundle is waiting). -->
-    <div
-      id="sw-update-banner"
-      class="sw-update-banner"
-      role="status"
-      aria-live="polite"
-      hidden
-    >
-      <span class="sw-update-text">A new version of Aurion is available.</span>
-      <button id="sw-update-reload" type="button" class="sw-update-btn">Reload</button>
+    <div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>
+    <div class="float-layer">
+      <div id="message" class="float" data-testid="message" hidden></div>
+      <div id="update" class="float" data-testid="update" hidden>
+        <p>A new version of Aurion is ready.</p>
+        <button id="update-reload" class="button" type="button">Reload</button>
+      </div>
     </div>
   </body>
 </html>

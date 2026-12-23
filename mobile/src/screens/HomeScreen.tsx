@@ -1,294 +1,160 @@
-import React, { useEffect, useState } from "react";
-import { FlatList, RefreshControl, Text, TextInput, View } from "react-native";
+import React, { useCallback, useMemo, useState } from "react";
+import { FlatList, Keyboard, Pressable, View } from "react-native";
 
-import type { CompositeScreenProps } from "@react-navigation/native";
-import type { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
-import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-
-import type { AssetType, ForecastEngine, TickerItem } from "@/api/types";
-import { AssetRow } from "@/components/AssetRow";
+import type { AssetType } from "@/api/types";
+import { AssetRow, GhostRow } from "@/components/AssetRow";
+import { Copy, Heading } from "@/components/Copy";
+import { FailureNote } from "@/components/FailureNote";
 import { Masthead } from "@/components/Masthead";
-import { Note } from "@/components/Note";
-import { SectionHeader } from "@/components/SectionHeader";
+import { SearchField } from "@/components/SearchField";
+import { SearchResults } from "@/components/SearchResults";
 import { TextToggle } from "@/components/TextToggle";
-import { makeStyles, useTheme } from "@/theme/theme";
-import { defaultEngineFor, loadHighlights, searchAssets } from "@/services/marketService";
-import { asSentence } from "@/utils/format";
-import type { MainTabParamList, RootStackParamList } from "@/navigation/types";
+import { WatchButton } from "@/components/WatchButton";
+import { useLayout } from "@/hooks/useLayout";
+import { useOpenedRecently } from "@/hooks/useOpenedRecently";
+import { useOpenForecast } from "@/hooks/useOpenForecast";
+import { usePull } from "@/hooks/usePull";
+import { useRows, type Row } from "@/hooks/useRows";
+import { useSearch } from "@/hooks/useSearch";
+import { useSeen } from "@/hooks/useSeen";
+import { useSuggestions } from "@/hooks/useSuggestions";
+import { makeStyles } from "@/theme/theme";
+import { resolveText, type Asset } from "@/utils/matching";
+import { assetKey, shownName } from "@/utils/symbols";
 
-type Props = CompositeScreenProps<
-  BottomTabScreenProps<MainTabParamList, "Home">,
-  NativeStackScreenProps<RootStackParamList>
->;
+const LEAD = "How far each price could move in the next 30 trading days, and how often such a range held.";
+const KINDS = [{ value: "stock" as const, label: "Stocks" }, { value: "crypto" as const, label: "Crypto" }];
+const NOTES: Record<AssetType, string> = {
+  stock: "Trending on Yahoo Finance today.",
+  crypto: "The largest coins by value.",
+};
+const LEFT_OUT = "Coins tied to a currency, such as Tether, are left out. Search still finds them.";
+const GHOSTS = 6;
+const NO_ASSETS: Asset[] = [];
 
-const ASSET_TYPES: AssetType[] = ["stock", "crypto"];
-const ASSET_LABELS: Record<AssetType, string> = { stock: "Stocks", crypto: "Crypto" };
-const ENGINES: ForecastEngine[] = ["ml", "stat"];
-const ENGINE_LABELS: Record<ForecastEngine, string> = { ml: "ML analog", stat: "Statistical" };
+const watchButton = ({ assetType, symbol }: Asset, name: string) => <WatchButton assetType={assetType} symbol={symbol} name={name} />;
 
-export function HomeScreen({ navigation }: Props) {
-  const theme = useTheme();
+export function HomeScreen() {
+  const [typed, setTyped] = useState("");
+  // Counts the retries: a new number asks the same question again.
+  const [attempt, setAttempt] = useState(0);
+  const search = useSearch(typed, attempt);
+  const open = useOpenForecast();
+  const isSeen = useSeen();
   const styles = useStyles();
-  const [query, setQuery] = useState("");
+
+  const openAsset = useCallback((asset: Asset) => {
+    Keyboard.dismiss();
+    setTyped("");
+    open(asset);
+  }, [open]);
+  const submit = () => {
+    const asset = resolveText(typed, search.matches);
+    if (asset) openAsset(asset);
+  };
+  return (
+    <View style={styles.screen}>
+      <Masthead><SearchField value={typed} onChange={setTyped} onSubmit={submit} /></Masthead>
+      {typed.trim() === ""
+        ? isSeen && <Suggested onOpen={openAsset} />
+        : <SearchResults typed={typed} search={search} onOpen={openAsset} onRetry={() => setAttempt(attempt + 1)} />}
+    </View>
+  );
+}
+
+function Suggested({ onOpen }: { onOpen: (asset: Asset) => void }) {
+  const styles = useStyles();
+  const { gutter, isLargeText } = useLayout();
   const [assetType, setAssetType] = useState<AssetType>("stock");
-  const [engine, setEngine] = useState<ForecastEngine>(defaultEngineFor("stock"));
-  const [results, setResults] = useState<TickerItem[]>([]);
-  const [topAssets, setTopAssets] = useState<TickerItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [resultsFallback, setResultsFallback] = useState(false);
-  const [resultsMessage, setResultsMessage] = useState("");
-  const [highlightsFallback, setHighlightsFallback] = useState(false);
-  const [highlightsMessage, setHighlightsMessage] = useState("");
+  const suggestions = useSuggestions(assetType);
+  const { rows, error, savedNote, refresh, retryRow } = useRows(suggestions.assets ?? NO_ASSETS);
 
-  const selectAssetType = (next: AssetType) => {
-    setAssetType(next);
-    setEngine(defaultEngineFor(next));
-  };
-
-  useEffect(() => {
-    let mounted = true;
-
-    if (!query.trim()) {
-      setResults([]);
-      setResultsFallback(false);
-      setLoading(false);
-      setResultsMessage("");
-      return;
-    }
-
-    setLoading(true);
-    const timer = setTimeout(() => {
-      searchAssets(query.trim(), assetType)
-        .then((result) => {
-          if (mounted) {
-            setResults(result.items);
-            setResultsFallback(result.isDemo);
-            setResultsMessage(result.reason ?? "");
-          }
-        })
-        .catch(() => {
-          if (mounted) {
-            setResults([]);
-            setResultsFallback(false);
-            setResultsMessage("Search is currently unavailable.");
-          }
-        })
-        .finally(() => {
-          if (mounted) {
-            setLoading(false);
-          }
-        });
-    }, 220);
-
-    return () => {
-      mounted = false;
-      clearTimeout(timer);
-    };
-  }, [assetType, query]);
-
-  useEffect(() => {
-    let mounted = true;
-
-    loadHighlights(assetType)
-      .then((result) => {
-        if (!mounted) {
-          return;
-        }
-        setTopAssets(result.items);
-        setHighlightsFallback(result.isDemo);
-        setHighlightsMessage(result.reason ?? "");
-      })
-      .catch(() => {
-        if (!mounted) {
-          return;
-        }
-        setTopAssets([]);
-        setHighlightsFallback(false);
-        setHighlightsMessage("Top assets are currently unavailable.");
-      })
-      .finally(() => {
-        if (mounted) {
-          setRefreshing(false);
-        }
-      });
-
-    return () => {
-      mounted = false;
-    };
-  }, [assetType, reloadKey]);
-
-  const openAsset = (symbol: string, name: string) => {
-    const payload = { symbol, assetType, name, engine };
-    const parentNavigation = navigation.getParent?.();
-    if (parentNavigation) {
-      parentNavigation.navigate("AssetDetail", payload);
-      return;
-    }
-    navigation.navigate("AssetDetail", payload);
-  };
-
-  const searching = query.trim().length > 0;
-  const listTitle = searching ? "Search results" : assetType === "stock" ? "Trending stocks" : "Trending crypto";
-  const fallbackNote = searching
-    ? resultsFallback
-      ? `Showing demo search results. ${asSentence(resultsMessage)}`.trim()
-      : resultsMessage && results.length === 0 && !loading
-        ? resultsMessage
-        : ""
-    : highlightsFallback
-      ? `Showing demo highlights. ${asSentence(highlightsMessage)}`.trim()
-      : highlightsMessage && topAssets.length === 0
-        ? highlightsMessage
-        : "";
+  const failure = suggestions.error ?? error;
+  const retry = useCallback(() => (suggestions.error ? suggestions.retry() : refresh()), [suggestions, refresh]);
+  const pull = usePull(retry);
+  const renderRow = useCallback(({ item }: { item: Row }) => (
+    <AssetRow row={item} isStacked={isLargeText} onOpen={onOpen} onRetry={retryRow} renderAction={watchButton} />
+  ), [isLargeText, onOpen, retryRow]);
+  const header = useMemo(() => (
+    <View style={styles.head}>
+      <Heading level={1}>Markets</Heading>
+      <Copy>{LEAD}</Copy>
+      <OpenedRecently onOpen={onOpen} />
+      <View style={styles.choice}>
+        <TextToggle legend="Suggested" options={KINDS} value={assetType} onChange={setAssetType} />
+        <Copy size="small" tone="ink2">{NOTES[assetType]}</Copy>
+        {assetType === "crypto" && <Copy size="small" tone="ink2">{LEFT_OUT}</Copy>}
+      </View>
+      {failure && (
+        <FailureNote error={failure} onRetry={retry} instead={savedNote ?? undefined} />
+      )}
+    </View>
+  ), [styles, onOpen, assetType, failure, retry, savedNote]);
 
   return (
     <FlatList
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      data={searching ? results : topAssets}
-      keyExtractor={(item) => item.symbol}
+      data={rows}
+      keyExtractor={({ asset }) => assetKey(asset)}
+      renderItem={renderRow}
+      ListHeaderComponent={header}
+      ListEmptyComponent={suggestions.assets ? undefined : <Ghosts />}
+      contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 32 }}
+      initialNumToRender={6}
+      windowSize={7}
       keyboardShouldPersistTaps="handled"
-      ListHeaderComponent={
-        <View>
-          <Masthead />
-
-          <View style={styles.query}>
-            <View style={styles.controlRow}>
-              <Text style={styles.controlLabel}>Market</Text>
-              <TextToggle
-                options={ASSET_TYPES}
-                value={assetType}
-                labels={ASSET_LABELS}
-                onChange={selectAssetType}
-                accessibilityLabel="Market"
-              />
-            </View>
-            <View style={styles.controlRow}>
-              <Text style={styles.controlLabel}>Model</Text>
-              <TextToggle
-                options={ENGINES}
-                value={engine}
-                labels={ENGINE_LABELS}
-                onChange={setEngine}
-                accessibilityLabel="Forecast model"
-              />
-            </View>
-
-            <View style={styles.searchBlock}>
-              <Text style={styles.controlLabel}>Symbol</Text>
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder={assetType === "stock" ? "e.g. NVDA" : "e.g. BTC"}
-                placeholderTextColor={theme.colors.ink3}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                returnKeyType="search"
-                accessibilityLabel="Search by symbol"
-                style={styles.searchInput}
-              />
-              <Text style={styles.searchStatus}>{loading ? "Searching..." : " "}</Text>
-            </View>
-          </View>
-
-          <View style={styles.listHead}>
-            <SectionHeader title={listTitle} />
-          </View>
-          {fallbackNote ? (
-            <View style={styles.noteWrap}>
-              <Note tone="warning">{fallbackNote}</Note>
-            </View>
-          ) : null}
-        </View>
-      }
-      renderItem={({ item }) => (
-        <AssetRow
-          symbol={item.symbol}
-          name={item.name}
-          meta={item.exchange}
-          onPress={() => openAsset(item.symbol, item.name)}
-        />
-      )}
-      ListEmptyComponent={
-        searching && !loading ? (
-          <Text style={styles.empty}>No matches. Try another symbol or switch market.</Text>
-        ) : undefined
-      }
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => {
-            setRefreshing(true);
-            setQuery("");
-            setReloadKey((key) => key + 1);
-          }}
-          tintColor={theme.colors.ink3}
-          colors={[theme.colors.ink2]}
-        />
-      }
+      refreshControl={pull}
+      testID="markets"
     />
+  );
+}
+
+const Ghosts = () => <>{Array.from({ length: GHOSTS }, (_, index) => <GhostRow key={index} />)}</>;
+
+function OpenedRecently({ onOpen }: { onOpen: (asset: Asset) => void }) {
+  const styles = useStyles();
+  const assets = useOpenedRecently();
+  if (assets.length === 0) return null;
+  return (
+    <View testID="opened-recently">
+      <Copy size="small" tone="ink2">Opened recently</Copy>
+      <View style={styles.recent}>
+        {assets.map((asset) => (
+          <Pressable key={assetKey(asset)} role="link" onPress={() => onOpen(asset)} style={({ pressed }) => [styles.link, pressed && styles.pressed]}>
+            <Copy style={styles.linkText}>{shownName(asset)}</Copy>
+          </Pressable>
+        ))}
+      </View>
+    </View>
   );
 }
 
 const useStyles = makeStyles((theme) => ({
   screen: {
     flex: 1,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.page,
   },
-  content: {
-    paddingHorizontal: theme.gutter,
-    paddingBottom: 48,
-  },
-  query: {
+  head: {
+    gap: theme.space.md,
     paddingTop: theme.space.xl,
     paddingBottom: theme.space.lg,
-    gap: theme.space.md,
   },
-  controlRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.space.lg,
-  },
-  controlLabel: {
-    ...theme.text.fine,
-    width: 64,
-    fontFamily: theme.fonts.sansMedium,
-    color: theme.colors.ink3,
-  },
-  searchBlock: {
-    marginTop: theme.space.md,
-    gap: theme.space.xs,
-  },
-  searchInput: {
-    fontSize: 22,
-    lineHeight: 30,
-    fontFamily: theme.fonts.monoMedium,
-    color: theme.colors.ink,
-    paddingVertical: theme.space.xs,
-    paddingHorizontal: 0,
-    borderBottomWidth: 2,
-    borderBottomColor: theme.colors.ink,
-  },
-  searchStatus: {
-    ...theme.text.fine,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink3,
-  },
-  listHead: {
+  choice: {
     paddingTop: theme.space.sm,
-    paddingBottom: theme.space.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.ink,
+    gap: theme.space.sm,
   },
-  noteWrap: {
-    paddingVertical: theme.space.md,
+  recent: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: theme.space.xl,
   },
-  empty: {
-    ...theme.text.small,
-    fontFamily: theme.fonts.sans,
-    color: theme.colors.ink3,
-    paddingVertical: theme.space.lg,
+  link: {
+    minHeight: theme.target,
+    justifyContent: "center",
+  },
+  linkText: {
+    textDecorationLine: "underline",
+  },
+  pressed: {
+    opacity: 0.6,
   },
 }));

@@ -4,322 +4,265 @@
 
 [![CI](https://github.com/Davidvdv231/Aurion/actions/workflows/ci.yml/badge.svg)](https://github.com/Davidvdv231/Aurion/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.135-green)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
-Aurion is a multi-engine market forecasting system that combines statistical baselines and ML pattern matching with explicit quality gating and transparent degradation. When a model underperforms its benchmark, the system falls back honestly and tells you why. Built for trust under imperfect conditions, not prediction theater.
+Aurion shows how far the price of a share or a coin could move in the next 7 to 45 days, and how often a range like that held in the past. It does not say which way the price will go: nothing we tested could tell.
 
-### Why this matters
+Each forecast is a range built to hold 8 times in 10, with its own record next to it. When Aurion cannot test the range, uses old prices, or gives you something other than what you asked for, it says so.
 
-Most forecasting tools either silently serve bad predictions or fail without explanation. Aurion takes a different approach: every prediction passes through a quality gate that checks directional accuracy, error margins, and validation depth. If the ML model can't beat a simple statistical baseline, the system says so explicitly — with a degradation code, a human-readable reason, and a fallback forecast. This makes the output trustworthy by default, not by assumption.
+![The forecast for Apple on a desktop, light theme](docs/screenshots/forecast-light.png)
 
-### Highlights
+It consists of a FastAPI backend, a web app without a build step, and an Expo app for phones. All three share one contract.
 
-- **Multi-engine forecasting** — statistical baseline and k-NN analog pattern matching, with automatic engine selection
-- **Quality gating with transparent fallback** — ML predictions are validated against baselines; failures degrade honestly with specific codes
-- **Currency conversion** — server-side forex via yfinance, supporting 7 currencies with 1-hour cache
-- **Observability** — structured JSON logging, Prometheus metrics, request tracing, and health/readiness probes
+## What it does
 
-## Screenshots
+- **Markets**: trending shares and the largest coins (without those tied to a currency), each with its last 60 days, its range for the next 30 days and how often such a range held. Your watchlist stays on your device.
+- **Forecast**: the range as a sentence and a figure, its record, what set its width, every past test, and the prices behind it. In the asset's own currency or in one of seven others.
+- **Past tests**: every forecast Aurion would have made on this asset over the past two years, as a map or a relief you can turn. Misses stand out, and you can see that they come together.
+- **Similar periods**: the stretches of the asset's own past that look most like now, and what followed. As history. In tests they did not point the right way more often than chance.
+- **How it works**: the method, the study behind it, and what it cannot do.
 
-Screenshots use illustrative price data.
+| Every past test, in relief | A market list that leads with the uncertainty |
+| --- | --- |
+| ![Past tests of Bitcoin as a relief, dark theme](docs/screenshots/past-tests-dark.png) | ![The market list, light theme](docs/screenshots/market-light.png) |
 
-**Statistical forecast: the query reads as a sentence, the expected price leads, and the chart shows the forecast range:**
+| Markets on a phone | A forecast on a phone |
+| --- | --- |
+| ![The phone app, list of markets](docs/screenshots/mobile-markets.png) | ![The phone app, a forecast in the dark theme](docs/screenshots/mobile-forecast.png) |
 
-![Desktop forecast](docs/screenshots/aurion-desktop-forecast.png)
+The web screenshots show prices from Yahoo Finance on 23 December 2026, before the market opened. The phone screenshots show invented prices from the test data.
 
-**ML request that failed the quality gate: the fallback is stated up front, with the backtest and the pattern comparison below:**
+## How good is it?
 
-![ML prediction with degradation](docs/screenshots/aurion-ml-prediction.png)
+We tested the method on 48 shares, funds and coins, on 2,831 past days from 2022 to 2026 that were not used to choose it, with forecasts of 7, 14 and 30 days from each. The study, its code and its results are in [research/2026-12-range-study](research/2026-12-range-study/README.md).
 
-**Mobile layout:**
+| Question | Answer |
+| --- | --- |
+| Does the 80% range hold 80% of the time? | It held on 79.7% of days (95% interval 77.2 to 82.0%). For 30 days ahead it was 78.4%, and on the last of those days alone 77.1%. |
+| Is it better than what it replaced? | Its score is 3.6% better than that of the two old engines, and 1.9% better than the last price give or take 60-day volatility. |
+| When does it fail? | When markets turn. If the next 30 trading days were more than a quarter wilder than the last 60, the range held on 66% of days. |
+| Can it tell the direction? | No. Similar periods missed by 2.1% more than the last price and pointed the right way about half of the time. |
 
-![Mobile view](docs/screenshots/aurion-mobile-forecast.png)
+The assets were chosen in 2026, so they lean to those that survived, and the real record may be worse.
 
-## Architecture
+## How a forecast is made
 
 ```mermaid
-flowchart TD
-    Client["Client (PWA / Mobile)"] --> API["FastAPI Gateway"]
-    API --> RL["Rate Limiter (Redis / In-Memory)"]
-    RL --> PO["Prediction Orchestrator"]
-    PO --> MD["Market Data Service"]
-    MD --> Cache["Dual-Layer Cache (Memory + Redis)"]
-
-    PO --> |"engine=stat"| STAT["Statistical Baseline"]
-    PO --> |"engine=ml"| ML["ML Analog Forecaster (k-NN)"]
-
-    ML --> QG{"Quality Gate"}
-    QG --> |"passes"| RES["Response with engine_used"]
-    QG --> |"fails"| FB["Fallback to Statistical"]
-    FB --> DEG["Response with degraded=true + degradation_code"]
-    STAT --> RES
-
-    style QG fill:#f59e0b,stroke:#d97706,color:#000
-    style FB fill:#ef4444,stroke:#dc2626,color:#fff
-    style DEG fill:#ef4444,stroke:#dc2626,color:#fff
-    style RES fill:#22c55e,stroke:#16a34a,color:#fff
+flowchart LR
+    Client["Web app / phone app"] --> Limits["Validation and rate limits"]
+    Limits --> Prices["Daily closes<br/>memory, Redis, then Yahoo"]
+    Prices --> Range["Range from volatility"]
+    Range --> Tests["The same range on every past day"]
+    Prices --> Similar["Similar periods"]
+    Similar --> Checks{"Asked for, and<br/>passes three checks?"}
+    Checks -- yes --> Middle["Middle: similar periods"]
+    Checks -- no --> Last["Middle: last price<br/>and why, if you asked"]
+    Tests --> Answer["Range, record, reasons"]
+    Middle --> Answer
+    Last --> Answer
 ```
 
-## Design Decisions
+1. **Width.** The typical daily move, 60% from recent days and 40% from the whole period, a little more for shares after a fall. After `n` days the range is `sqrt(n)` times as wide.
+2. **Middle.** The last price. With `"engine": "ml"` it is what followed similar periods, if that passes the checks below.
+3. **Record.** The same range is drawn from every past day with enough history before it and compared with what happened: about 330 tests for 30 days ahead. They overlap, so the answer also says how many fit side by side.
 
-| Decision | Choice | Trade-off |
-|----------|--------|-----------|
-| Forecasting approach | Multi-engine with quality gating | More complex orchestration, but honest about prediction quality |
-| ML model | k-NN analog pattern matching | Simple and interpretable, but limited expressiveness vs. deep learning |
-| Frontend framework | Vanilla JS PWA | Zero build step, instant deployment, but no component reuse |
-| Rate limiting | Redis-backed with Lua atomic ops | Fail-closed in production (Redis failure = 503); bounded in-memory fallback in development |
-| Caching | Dual-layer (memory + Redis) | Fast reads with persistence, but cache invalidation complexity |
-| Currency conversion | Server-side via yfinance forex pairs | Real-time rates with 1-hour cache, supports USD/EUR/GBP/JPY/CHF/CAD/AUD |
-| Request tracing | Request-ID middleware with sanitization | Every request gets a traceable ID in logs and response headers |
+The default engine is called `stat` and the one with similar periods `ml`. The names are older than the method and stay, so that existing requests keep working.
 
-## Prediction Engine & Degradation
+### When you get something else than you asked for
 
-| Condition | Engine Used | Degraded | Code |
-|-----------|------------|----------|------|
-| Stat engine requested | `stat` | `false` | — |
-| ML requested, quality passes | `ml` | `false` | — |
-| ML requested, validation windows < 3 | `stat_fallback` | `true` | `model_validation_insufficient` |
-| ML requested, directional accuracy < 0.45 | `stat_fallback` | `true` | `model_quality_insufficient` |
-| ML requested, MAPE > statistical baseline MAPE or > no-change MAPE | `stat_fallback` | `true` | `model_baseline_underperforming` |
-| ML requested, training timeout (>15s) | `stat_fallback` | `true` | `ml_engine_timeout` |
-| ML requested, exception during training | `stat_fallback` | `true` | `ml_engine_unavailable` |
+`degraded` is `true` only when you asked for `ml` and got the last price as the middle. `engine_used` is then `stat_fallback`, and the range is as wide as it would have been.
 
-The no-change forecast holds the last close flat. It is scored on the same backtest windows as the model it is compared with, and a forecast that cannot beat it has no edge on recent history.
+| Condition | `degradation_code` |
+| --- | --- |
+| Fewer than 3 separate past periods to test similar periods on | `model_validation_insufficient` |
+| Similar periods pointed the right way on less than 45% of test days | `model_quality_insufficient` |
+| Similar periods missed by more than the last price did on this asset | `model_baseline_underperforming` |
+| Comparing similar periods took longer than `BLOCKING_TASK_TIMEOUT_SECONDS` | `ml_engine_timeout` |
+| Comparing similar periods failed | `ml_engine_unavailable` |
 
-`evaluation` always describes the forecast that is returned: the ML backtest when the ML forecast is served, otherwise the statistical backtest (also after a fallback). `no_change_mape` is the error of the no-change forecast on those windows and `beats_no_change` says whether the returned forecast did better. It is `null` when there were too few rows to backtest.
+Passing the checks is no promise. In the study, similar periods missed by 3.8% more than the last price where they passed, and by 1.8% more where they did not. That is why they are not the default.
 
-Crypto defaults to the statistical engine: in walk-forward tests on BTC-USD and ETH-USD (2021–2026) the ML model called the 30-day direction correctly only 47% of the time and was less accurate than a no-change forecast. ML can still be requested explicitly (`"engine": "ml"`), and the quality gate above still applies.
+Two more fields tell you what to make of an answer:
 
-## Example API Responses
+- `evaluation.range_verdict`: `as_intended`, `too_narrow`, `too_wide`, or `untested` when there is too little history. The first means that luck can explain the difference from 80%, not that there is none.
+- `source.data_quality`: `clean`, `patched` or `degraded`, with the reasons in `data_warnings`, and `stale` when the last price is old.
 
-**Clean ML prediction:**
+## API
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/predict` | A forecast for one asset, with its record, reasons and prices |
+| `GET /api/quotes?symbols=stock:AAPL,crypto:BTC-USD&horizon=30` | Last price, last 60 closes, range and record for up to 12 assets. One unknown symbol does not fail the others |
+| `GET /api/range-history?symbol=AAPL&asset_type=stock&horizon=30` | Every past test of the range on one asset |
+| `GET /api/tickers?query=app&asset_type=stock` | Search in the built-in list |
+| `GET /api/top-assets?asset_type=crypto&limit=10` | Trending shares or the largest coins, kept for 15 minutes |
+| `GET /api/health`, `GET /api/health/ready` | Is the process alive, and can it take requests? |
+| `GET /api/metrics`, `/api/metrics/prometheus`, `/api/validation-summary` | For operators. Need `METRICS_TOKEN` in production |
+
+Outside production, `/docs` shows the full schema. [backend/models.py](backend/models.py) is the source of truth, and [tests/fixtures/api](tests/fixtures/api) holds one complete answer for each case.
+
+### Request
+
+| Field | Values | Default |
+| --- | --- | --- |
+| `symbol` | A Yahoo ticker such as `AAPL`, `ASML.AS` or `BTC-USD` | required |
+| `asset_type` | `stock` or `crypto` | `stock` |
+| `horizon` | 7 to 45: trading days for shares, calendar days for coins | `30` |
+| `engine` | `stat` (last price) or `ml` (similar periods) | `stat` |
+| `display_currency` | `USD`, `EUR`, `GBP`, `JPY`, `CHF`, `CAD`, `AUD`, or `NATIVE` for the asset's own | `USD` |
+
+### Answer
+
+Shortened: an invented share from the test data, asked for with `"engine": "ml"`.
 
 ```json
 {
-  "symbol": "AAPL",
-  "asset_type": "stock",
+  "symbol": "XWLD",
+  "name": "Example Wild Holdings",
   "currency": "USD",
-  "native_currency": "USD",
-  "display_currency": "USD",
-  "engine_requested": "ml",
-  "engine_used": "ml",
-  "model_name": "Aurion Analog Forecaster",
-  "degraded": false,
-  "degradation_code": null,
-  "degradation_message": null,
-  "summary": {
-    "expected_price": 198.45,
-    "expected_return_pct": 2.3,
-    "trend": "bullish",
-    "confidence_tier": "medium",
-    "signal": "Bullish Outlook"
-  },
-  "evaluation": {
-    "mae": 3.21,
-    "rmse": 4.15,
-    "mape": 1.8,
-    "directional_accuracy": 0.62,
-    "validation_windows": 5,
-    "no_change_mape": 2.05,
-    "beats_no_change": true
-  },
-  "forecast": [
-    {"date": "2026-04-07", "predicted": 194.82, "lower": 191.20, "upper": 198.44}
-  ]
-}
-```
-
-**Degraded ML to stat fallback:**
-
-```json
-{
-  "symbol": "GME",
-  "asset_type": "stock",
+  "horizon_days": 30,
   "engine_requested": "ml",
   "engine_used": "stat_fallback",
   "degraded": true,
-  "degradation_code": "model_quality_insufficient",
-  "degradation_message": "ML directional accuracy (0.38) below threshold (0.45); using statistical fallback.",
+  "degradation_code": "model_baseline_underperforming",
+  "degradation_message": "On this asset's past, the similar-periods midpoint missed by more than the last price did, so the midpoint is the last price.",
   "summary": {
-    "expected_price": 27.15,
-    "expected_return_pct": -1.2,
-    "trend": "bearish",
-    "confidence_tier": "low",
-    "signal": "Bearish Outlook"
+    "expected_price": 116.48,
+    "range_low": 96.1461601603842,
+    "range_high": 141.1142200309145,
+    "range_low_pct": -17.46,
+    "range_high_pct": 21.15
   },
   "evaluation": {
-    "mae": 1.85,
-    "rmse": 2.34,
-    "mape": 6.8,
-    "directional_accuracy": 0.48,
-    "validation_windows": 5,
-    "no_change_mape": 6.5,
-    "beats_no_change": false
+    "range_level": 0.8,
+    "range_held": 0.8111,
+    "range_held_last_day": 0.8006,
+    "range_verdict": "as_intended",
+    "validation_windows": 331,
+    "independent_windows": 12,
+    "mape": 6.08,
+    "directional_accuracy": null,
+    "beats_no_change": null
   },
+  "checks": [
+    {"code": "validation_windows", "value": 10.0, "threshold": 3.0, "passed": true},
+    {"code": "directional_accuracy", "value": 0.5142, "threshold": 0.45, "passed": true},
+    {"code": "error_vs_no_change", "value": 1.0326, "threshold": 1.0, "passed": false}
+  ],
   "forecast": [
-    {"date": "2026-04-07", "predicted": 27.42, "lower": 25.80, "upper": 29.04}
+    {
+      "date": "2027-02-04", "predicted": 116.48,
+      "lower_50": 105.82582263078116, "upper_50": 128.20680305350774,
+      "lower": 96.1461601603842, "upper": 141.1142200309145,
+      "lower_95": 82.72644100875672, "upper_95": 164.00548886859343
+    }
   ]
 }
 ```
 
-**Clean statistical baseline:**
+`range_held` counts every day of every test. `range_held_last_day` counts only the last day, the one that `summary` is about. `directional_accuracy` and `beats_no_change` are `null` when the middle is the last price: that picks no direction, and it is the forecast it would be compared with. The full answer also holds `history`, `stats`, `comparison`, `conditions`, `explanation`, `source` and a disclaimer.
 
-```json
-{
-  "symbol": "BTC-USD",
-  "asset_type": "crypto",
-  "engine_requested": "stat",
-  "engine_used": "stat",
-  "degraded": false,
-  "degradation_code": null,
-  "summary": {
-    "expected_price": 84250.00,
-    "expected_return_pct": 1.8,
-    "trend": "bullish",
-    "confidence_tier": "medium",
-    "signal": "Bullish Outlook"
-  },
-  "evaluation": {
-    "mae": 2954.1,
-    "rmse": 3610.7,
-    "mape": 4.09,
-    "directional_accuracy": 0.54,
-    "validation_windows": 5,
-    "no_change_mape": 3.69,
-    "beats_no_change": false
-  }
-}
-```
+### Errors
 
-## API Reference
+Every error under `/api/` looks like `{"error": {"code": "...", "message": "...", "retryable": false, "provider": null, "details": null}}`. `details` holds more where there is more to say.
 
-| Endpoint | Method | Purpose |
-|----------|--------|---------|
-| `/api/health` | GET | Liveness check — status, Redis health, cache size, uptime |
-| `/api/health/ready` | GET | Readiness check — returns 503 when required internal dependencies are unavailable and reports runtime import checks |
-| `/api/metrics` | GET | Prediction metrics snapshot (protected by `METRICS_TOKEN` when set) |
-| `/api/tickers` | GET | Search tickers by query (1-50 results) |
-| `/api/top-assets` | GET | Trending assets by type, cached 15 min |
-| `/api/metrics/prometheus` | GET | Prometheus exposition format (protected by `METRICS_TOKEN` when set) |
-| `/api/validation-summary` | GET | ML quality-gate thresholds and latest evaluation (protected) |
-| `/api/predict` | POST | Multi-engine prediction with quality gating and degradation |
+| Status | Codes |
+| --- | --- |
+| 400 | `insufficient_history`, `no_recent_prices` (it has stopped trading), `wrong_asset_type` (the right one is in `details.asset_type`) |
+| 403, 404 | `forbidden` (metrics token), `not_found` (no such symbol), `endpoint_not_found` |
+| 405, 413, 422 | `method_not_allowed`, `payload_too_large`, `invalid_request` |
+| 429 | `rate_limited`, with a `Retry-After` header |
+| 502, 503, 504 | `provider_unavailable`, `invalid_market_data`, `rate_limit_backend_unavailable`, `market_data_timeout`, `forecast_timeout`, `top_assets_timeout` |
 
-## Quick Start
+## Quick start
+
+With Docker, which includes Redis:
 
 ```bash
-# Clone and start
 git clone https://github.com/Davidvdv231/Aurion.git
 cd Aurion
-
-# Run with Docker (includes Redis)
 cp .env.example .env
 docker compose -f infra/docker-compose.yml up --build
-
-# Verify
-curl http://localhost:8000/api/health
-
-# Get a prediction (prices in USD)
-curl -X POST http://localhost:8000/api/predict \
-  -H "Content-Type: application/json" \
-  -d '{"symbol": "AAPL", "asset_type": "stock", "engine": "stat", "horizon": 30}'
-
-# Get a prediction with currency conversion
-curl -X POST http://localhost:8000/api/predict \
-  -H "Content-Type: application/json" \
-  -d '{"symbol": "AAPL", "asset_type": "stock", "engine": "ml", "horizon": 30, "display_currency": "EUR"}'
 ```
 
-For local development without Docker:
+Without Docker, with Python 3.12 and from the root of the repository:
 
 ```bash
-# Run from the repository root with Python 3.12: the code imports the `backend` package
 python -m venv .venv
 # Activate: source .venv/bin/activate (Windows: .venv\Scripts\Activate.ps1)
 python -m pip install --require-hashes -r requirements-dev.lock
-# Aurion validates client IPs itself, so Uvicorn must not rewrite them from proxy headers
+# Aurion checks client addresses itself, so Uvicorn must not rewrite them
 python -m uvicorn backend.app:create_app --factory --reload --no-proxy-headers
 ```
 
-Dependencies are locked: `backend/requirements.lock` (what Docker installs) and `requirements-dev.lock` (backend plus tooling, what CI installs) pin every transitive package with hashes. To change a dependency, edit `backend/requirements.txt` or `requirements-dev.txt` and run `make lock`; CI fails if the lockfiles are out of date.
+The web app is then at http://localhost:8000. Ask for a forecast directly:
 
-For mobile development outside local Expo/device testing, set `EXPO_PUBLIC_API_BASE_URL` so the app can reach the deployed API. The mobile client only falls back to explicit demo data in development or when the live API is unavailable.
+```bash
+curl -X POST http://localhost:8000/api/predict \
+  -H "Content-Type: application/json" \
+  -d '{"symbol": "ASML.AS", "horizon": 14, "display_currency": "NATIVE"}'
+```
+
+For the phone app see [mobile/README.md](mobile/README.md). It needs `EXPO_PUBLIC_API_BASE_URL`, the address of the backend.
 
 ## Testing
 
+Nothing in the tests uses the network: prices are invented or stubbed.
+
 ```bash
-# Run the backend and integration suite
-python -m pytest tests -q
-
-# Run with coverage
-python -m pytest tests --cov=backend --cov-report=term-missing -q
-
-# Type checking
-python -m mypy backend
-
-# Linting
+# Backend
 python -m ruff check backend tests
-
-# Formatting
 python -m ruff format --check backend tests
+python -m mypy backend
+python -m pytest tests --ignore=tests/test_frontend_smoke.py --ignore=tests/test_mobile_web_smoke.py -q
 
-# Mobile checks (from repository root)
-npm --prefix mobile ci
-npm --prefix mobile run typecheck
-npm --prefix mobile test
-
-# Frontend smoke test (requires Playwright browser install once)
+# Web: modules, then the real app in a browser
+node --test tests/web/*.test.mjs
 python -m playwright install --with-deps chromium
 python -m pytest tests/test_frontend_smoke.py -q
 
-# Mobile smoke test: export the Expo web build, then click through it against a mocked API
+# Phone: types, modules, then the web export in a browser
+npm --prefix mobile ci
+npm --prefix mobile run typecheck
+npm --prefix mobile test
 (cd mobile && EXPO_PUBLIC_API_BASE_URL=http://api.aurion.test npx expo export --platform web --output-dir ../build/mobile-web)
 MOBILE_WEB_EXPORT_DIR=build/mobile-web python -m pytest tests/test_mobile_web_smoke.py -q
 ```
 
-The test suite covers API contracts, prediction orchestration, ML pipeline behavior, rate limiting, exchange rates, config, smoke integration, and browser-based smoke paths for the web app and for the Expo mobile app's web build (guest flow, live API data, crypto forecast). It also covers input validation, proxy spoofing, timeouts, corrupt market data, small crypto prices, ML cache invalidation, storage failures, keyboard interaction, stale responses and offline PWA use. Browser tests use deterministic market data and do not depend on live feeds. Tests isolate the developer's `.env`.
+CI runs all of this, checks that the lockfiles match, and audits the dependencies. Python packages are locked with hashes: edit `backend/requirements.txt` or `requirements-dev.txt` and run `make lock`.
 
-CI also type-checks the mobile client, runs its request/storage/formatting tests, audits both Python lockfiles, and blocks critical mobile npm advisories. High and moderate mobile advisories remain in the Expo toolchain; see [the engineering audit](docs/ENGINEERING_AUDIT.md). Passing CI does not mean those advisories are resolved.
+## How it is built
 
-See [deployment and operations](docs/OPERATIONS.md) for proxy trust, tokens, timeout budgets, container settings and known validation gaps.
+| Part | Where | Notes |
+| --- | --- | --- |
+| Range | [backend/services/range_forecast.py](backend/services/range_forecast.py) | The width and its past tests |
+| Similar periods | [backend/ml](backend/ml) | Nearest neighbours on the asset's own past |
+| Checks and verdicts | [backend/services/assessment.py](backend/services/assessment.py) | What passes, and what a record is worth |
+| One forecast from start to end | [backend/services/prediction.py](backend/services/prediction.py) | Prices, engines, fallback, currency, answer |
+| Prices | [backend/services/market_data.py](backend/services/market_data.py) | Cleaning, last finished session, pence. Yahoo only through `yahoo.py` |
+| Web app | [frontend/js](frontend/js) | Plain JavaScript modules, loaded as the page needs them |
+| Phone app | [mobile/src](mobile/src) | Expo 58, React Native 0.88 |
+| Colours, type, spacing, motion | [design/tokens.json](design/tokens.json) | `scripts/build_tokens.py` writes them for both apps |
 
-## Tech Stack
+What we chose, and what it costs:
 
-| Layer | Technology | Purpose |
-|-------|-----------|---------|
-| API | FastAPI 0.135 / Python 3.12 | Async API with validation |
-| ML | NumPy / pandas | k-NN analog pattern forecaster |
-| Cache | Redis 7 + in-memory TTL | Dual-layer with configurable TTLs |
-| Web | Vanilla JS PWA | Zero-dependency frontend with service worker |
-| Mobile | React Native 0.88 / Expo 58 | Cross-platform mobile client |
-| Market Data | yfinance | Historical market data and FX rate retrieval |
-| CI/CD | GitHub Actions | Lint, type check, test, audit |
-| Deploy | Docker + Docker Compose | Containerized with health checks |
+- **The last price as the middle.** It says nothing about direction, which can disappoint. Every alternative we tried missed by more.
+- **No build step for the web app.** Nothing to install or compile. In return the browser fetches about 60 small files, so put HTTP/2 and compression in front of it.
+- **Figures drawn by our own code.** 76 kB instead of a chart library of 208 kB, and text, keyboard and print are under our control. We have to maintain it.
+- **Production refuses rather than guesses.** Without Redis the replicas cannot count requests together, so limited endpoints answer 503. In development each process counts for itself.
+- **Requests for the same thing share the work.** Eight people asking for one symbol cost one download and one calculation.
+- **Nothing is stored about anyone.** No accounts and no database. Watchlists and saved forecasts live on the device.
 
-## Known Limitations
+More: [design and architecture](docs/superpowers/specs/2026-12-22-aurion-transformation-design.md), [running it](docs/OPERATIONS.md) with measurements, [the engineering audit](docs/ENGINEERING_AUDIT.md) as a record of version 0.5.
 
-- **ML model is k-NN analog** — simple by design, not a deep learning system. Effective for pattern matching, limited for complex market dynamics.
-- **Market data via yfinance** — free and functional, but not a production-grade feed. Rate limits and data gaps may occur.
-- **No persistent storage** — models and cache reset on container restart. No user database.
-- **No user authentication** — stateless API, no multi-tenancy or user sessions. All three operational endpoints require `METRICS_TOKEN` in production; without it they return 503. Development access remains optional.
-- **Mobile charting is lightweight** — the mobile app now renders a native forecast/history chart, but it is still less feature-rich than the web charting experience.
-- **Mobile fallback mode is demo-only** — when the live API is unavailable, the app now labels demo data explicitly instead of pretending it is live.
-- **Process-local models and metrics** — Kubernetes templates support multiple replicas, with Redis-backed shared rate limiting. Model training, memory caches and metrics remain local to each process.
+## Limits
 
-## Engineering Trade-offs
-
-- **Vanilla JS PWA over React/Vue** — zero build step means instant deployment and no framework churn, at the cost of no component reuse or state management.
-- **k-NN analog over deep learning** — interpretable, fast to train on-demand, and honest about its limitations. Deep learning would need a training pipeline, GPU infra, and would be harder to explain.
-- **In-memory metrics with Prometheus export** — lightweight counters with a `/api/metrics/prometheus` endpoint for external scraping. No full Prometheus client dependency.
-- **Statistical fallback for ML failure** — ML failures use an already-computed baseline. Missing/invalid market data or an exhausted calculation budget still return an explicit API error.
-- **Fail-closed rate limiting in production** — Redis failure yields 503 on protected market endpoints. Development falls back to bounded in-memory limiting when enabled.
-- **Thread pool for blocking tasks** — avoids blocking the async event loop, but adds concurrency limits (8 workers default).
-
-## Project Status
-
-Aurion is a solo-built MVP. The prediction orchestration, degradation semantics, currency conversion, and web PWA are production-minded — designed with real deployment patterns (rate limiting, health probes, structured logging, security headers) but scoped as a portfolio-grade MVP, not a scaled production system. The ML model is functional but would still benefit from deeper validation on more volatile assets. The mobile app (React Native/Expo) covers the core prediction flow, watchlist, currency selection, explicit degradation handling, and a native chart view, but it still does not have full feature parity with the web client and there is no offline-first sync.
-
-**Current focus:** hardening cross-stack consistency — keeping backend, web, mobile, CI, and docs aligned around one honest prediction contract.
+- **The range is about usual times.** News, results and crashes are not in it, and misses come together.
+- **Two years of prices**, a year and a half for coins. For 30 days ahead only about 12 past tests fit side by side, so the record of one asset is rough.
+- **Yahoo Finance is not a professional feed.** Prices are daily, can have gaps and can change afterwards. Check their terms before you offer Aurion to others.
+- **Not tested on real phones, in Safari or Firefox, or with a screen reader by someone who uses one.** The browser tests run in Chromium, and the phone app is tested as a web export.
+- **Known advisories in the Expo toolchain** (none critical) have no fix that keeps the current version.
+- **Not financial advice.**
 
 ## License
 

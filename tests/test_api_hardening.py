@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.config import get_settings
-from backend.services.rate_limit import RateLimiter
+from backend.middleware import MAX_REQUEST_BODY_BYTES
 
 
 @pytest.mark.parametrize("method", ["get", "post"])
@@ -20,7 +18,7 @@ def test_invalid_prediction_input_is_422(method, invalid, monkeypatch):
     def no_provider(**_):
         pytest.fail("Invalid input reached the market data provider")
 
-    monkeypatch.setattr("backend.services.prediction.fetch_close_prices", no_provider)
+    monkeypatch.setattr("backend.services.context.fetch_close_prices", no_provider)
     with TestClient(create_app(), raise_server_exceptions=False) as client:
         payload = {"symbol": "AAPL", "engine": "stat", **invalid}
         response = getattr(client, method)(
@@ -40,21 +38,17 @@ def test_invalid_nonfinite_input_has_serializable_validation_error(client):
     assert "input" not in response.json()["error"]["details"]["issues"][0]
 
 
-@pytest.mark.parametrize(
-    "forwarded, expected",
-    [
-        ("203.0.113.99, 198.51.100.44", "198.51.100.44"),
-        ("spoofed, 198.51.100.44, 10.0.0.2", "198.51.100.44"),
-        ("203.0.113.99, garbage", "10.0.0.1"),
-        ("2001:0db8:0:0:0:0:0:1", "2001:db8::1"),
-    ],
-)
-def test_forwarded_chain_uses_nearest_untrusted_valid_ip(forwarded, expected):
-    limiter = RateLimiter(replace(get_settings(), trusted_proxy_ips=("10.0.0.0/8",)))
-    request = SimpleNamespace(
-        client=SimpleNamespace(host="10.0.0.1"), headers={"x-forwarded-for": forwarded}
+@pytest.mark.parametrize("sent", ["\\ud800", "x" * 15_000], ids=["half a character", "long"])
+def test_unknown_currency_is_refused_without_repeating_it(client, sent):
+    # Regression: the message held the value, so half a character could not be sent back: 500.
+    response = client.post(
+        "/api/predict",
+        content=f'{{"symbol":"AAPL","display_currency":"{sent}"}}',
+        headers={"Content-Type": "application/json"},
     )
-    assert limiter._client_identifier(request) == expected
+    assert response.status_code == 422
+    assert "Unsupported currency. Supported: AUD, " in response.text
+    assert "ud800" not in response.text and "xxx" not in response.text.lower()
 
 
 def test_top_assets_is_rate_limited_before_provider_work(monkeypatch):
@@ -78,7 +72,7 @@ def test_production_operational_endpoints_fail_closed_without_token(client, path
 
 
 def test_oversized_request_keeps_security_and_cache_headers(client):
-    response = client.post("/api/predict", content="x" * 1_048_577)
+    response = client.post("/api/predict", content="x" * (MAX_REQUEST_BODY_BYTES + 1))
     assert response.status_code == 413
     assert response.headers["Cache-Control"] == "no-store"
     assert response.headers["X-Content-Type-Options"] == "nosniff"
@@ -88,7 +82,7 @@ def test_crash_keeps_security_and_cors_headers(monkeypatch):
     def crash(**_):
         raise RuntimeError("private details")
 
-    monkeypatch.setattr("backend.services.prediction.fetch_close_prices", crash)
+    monkeypatch.setattr("backend.services.context.fetch_close_prices", crash)
     with TestClient(create_app(), raise_server_exceptions=False) as client:
         response = client.post(
             "/api/predict",

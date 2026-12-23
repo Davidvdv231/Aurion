@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 561" width="760" height="561" role="img" aria-label="Days that ended inside the 80% range. Forecasts made from 2022 to 2026. Lines are 95% intervals.">
+<style>
+svg { --page:#e6ebe8;--ink:#121b17;--ink2:#3f4c46;--ink3:#526058;--rule:#aebab4; }
+@media (prefers-color-scheme: dark) { svg { --page:#191417;--ink:#ede4e8;--ink2:#c0b3b9;--ink3:#ad9fa7;--rule:#51454b; } }
+text { font: 14px "Overpass", "Segoe UI", system-ui, sans-serif; fill: var(--ink); }
+.title { font-size: 18px; font-weight: 600; }
+.quiet { fill: var(--ink2); }
+.end { text-anchor: end; }
+.mid { text-anchor: middle; }
+line { stroke: var(--rule); stroke-width: 1; }
+.aim { stroke: var(--ink2); stroke-dasharray: 4 4; }
+.span { stroke: var(--ink); stroke-width: 2; }
+.gap { stroke: var(--ink3); stroke-width: 2; }
+.new { fill: var(--ink); stroke: var(--page); stroke-width: 2; }
+.old { fill: var(--page); stroke: var(--ink2); stroke-width: 2; }
+.simple { stroke: var(--ink2); stroke-width: 3; }
+</style>
+<rect width="760" height="561" fill="var(--page)"/>
+<text x="24.0" y="36.0" class="title">Days that ended inside the 80% range</text>
+<text x="24.0" y="60.0" class="quiet">Forecasts made from 2022 to 2026. Lines are 95% intervals.</text>
+<line x1="332.0" y1="96.0" x2="332.0" y2="517.0" class=""/>
+<line x1="424.0" y1="96.0" x2="424.0" y2="517.0" class=""/>
+<line x1="608.0" y1="96.0" x2="608.0" y2="517.0" class=""/>
+<line x1="700.0" y1="96.0" x2="700.0" y2="517.0" class=""/>
+<text x="332.0" y="539.0" class="quiet mid">60%</text>
+<text x="424.0" y="539.0" class="quiet mid">70%</text>
+<text x="516.0" y="539.0" class="quiet mid">80%</text>
+<text x="608.0" y="539.0" class="quiet mid">90%</text>
+<text x="700.0" y="539.0" class="quiet mid">100%</text>
+<line x1="516.0" y1="96.0" x2="516.0" y2="517.0" class="aim"/>
+<text x="516.0" y="88.0" class="mid">Aim</text>
+<text x="262.0" y="117.0" class="end">All forecasts</text>
+<line x1="490.1" y1="112.0" x2="534.2" y2="112.0" class="span"/>
+<circle cx="513.2" cy="112.0" r="6" class="new"/>
+<text x="736.0" y="117.0" class="end">80%</text>
+<text x="262.0" y="162.0" class="end">7 days ahead</text>
+<line x1="500.2" y1="157.0" x2="549.3" y2="157.0" class="span"/>
+<circle cx="526.3" cy="157.0" r="6" class="new"/>
+<text x="736.0" y="162.0" class="end">81%</text>
+<text x="262.0" y="192.0" class="end">14 days ahead</text>
+<line x1="487.4" y1="187.0" x2="534.5" y2="187.0" class="span"/>
+<circle cx="511.9" cy="187.0" r="6" class="new"/>
+<text x="736.0" y="192.0" class="end">80%</text>
+<text x="262.0" y="222.0" class="end">30 days ahead</text>
+<line x1="480.1" y1="217.0" x2="521.6" y2="217.0" class="span"/>
+<circle cx="501.6" cy="217.0" r="6" class="new"/>
+<text x="736.0" y="222.0" class="end">78%</text>
+<text x="262.0" y="267.0" class="end">Stocks and funds</text>
+<line x1="489.6" y1="262.0" x2="531.7" y2="262.0" class="span"/>
+<circle cx="511.8" cy="262.0" r="6" class="new"/>
+<text x="736.0" y="267.0" class="end">80%</text>
+<text x="262.0" y="297.0" class="end">Coins</text>
+<line x1="475.8" y1="292.0" x2="560.3" y2="292.0" class="span"/>
+<circle cx="520.7" cy="292.0" r="6" class="new"/>
+<text x="736.0" y="297.0" class="end">81%</text>
+<text x="262.0" y="342.0" class="end">Made on a calm day</text>
+<line x1="472.4" y1="337.0" x2="526.7" y2="337.0" class="span"/>
+<circle cx="500.9" cy="337.0" r="6" class="new"/>
+<text x="736.0" y="342.0" class="end">78%</text>
+<text x="262.0" y="372.0" class="end">Made on a normal day</text>
+<line x1="487.3" y1="367.0" x2="537.5" y2="367.0" class="span"/>
+<circle cx="513.4" cy="367.0" r="6" class="new"/>
+<text x="736.0" y="372.0" class="end">80%</text>
+<text x="262.0" y="402.0" class="end">Made on a stressed day</text>
+<line x1="502.7" y1="397.0" x2="566.8" y2="397.0" class="span"/>
+<circle cx="533.4" cy="397.0" r="6" class="new"/>
+<text x="736.0" y="402.0" class="end">82%</text>
+<text x="262.0" y="447.0" class="end">The next 30 days were calmer</text>
+<line x1="565.6" y1="442.0" x2="627.7" y2="442.0" class="span"/>
+<circle cx="597.0" cy="442.0" r="6" class="new"/>
+<text x="736.0" y="447.0" class="end">89%</text>
+<text x="262.0" y="477.0" class="end">The next 30 days were about as wild</text>
+<line x1="493.3" y1="472.0" x2="541.5" y2="472.0" class="span"/>
+<circle cx="518.8" cy="472.0" r="6" class="new"/>
+<text x="736.0" y="477.0" class="end">80%</text>
+<text x="262.0" y="507.0" class="end">The next 30 days were wilder</text>
+<line x1="347.9" y1="502.0" x2="417.5" y2="502.0" class="span"/>
+<circle cx="384.5" cy="502.0" r="6" class="new"/>
+<text x="736.0" y="507.0" class="end">66%</text>
+</svg>

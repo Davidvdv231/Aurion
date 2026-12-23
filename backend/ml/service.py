@@ -1,116 +1,77 @@
-"""High-level ML service: train, cache, and predict."""
+"""Run the similar-periods model for one price history, reusing the answer while prices stand."""
 
 from __future__ import annotations
 
 import hashlib
 import logging
-import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from threading import Lock
+from typing import Final
 
 import pandas as pd
 
-from backend.ml.model import AnalogForecastModel, BacktestMetrics, ForecastResult
-from backend.ticker_catalog import AssetType
+from backend.ml.model import (
+    MidpointTest,
+    NotEnoughHistory,
+    SimilarStretches,
+    build_feature_table,
+    find_similar_stretches,
+    replay_midpoints,
+)
 
 logger = logging.getLogger("stock_predictor.ml")
 
-# In-memory model cache with LRU eviction and TTL
-_MAX_CACHE_SIZE = 50
-_MODEL_TTL_SECONDS = 3600  # 1 hour
+# An analysis is a few kilobytes. Entries need no expiry: the key covers every price it used.
+MAX_CACHED_ANALYSES: Final = 256
+MIN_HISTORY_ROWS: Final = 180
 
-_CacheKey = tuple[str, str, int, int, int, int, bool, str]
-_CacheEntry = tuple[AnalogForecastModel, BacktestMetrics, float]  # (model, metrics, created_at)
-_model_cache: OrderedDict[_CacheKey, _CacheEntry] = OrderedDict()
-_model_lock = Lock()
-
-MIN_HISTORY_ROWS = 180
+_CacheKey = tuple[int, str]
 
 
-def _cache_get(key: _CacheKey) -> tuple[AnalogForecastModel, BacktestMetrics] | None:
-    """Get a cached model and backtest metrics if they haven't expired."""
-    with _model_lock:
-        entry = _model_cache.get(key)
-        if entry is None:
-            return None
-        model, metrics, created_at = entry
-        if time.monotonic() - created_at > _MODEL_TTL_SECONDS:
-            _model_cache.pop(key, None)
-            logger.info("Cache expired for %s", key)
-            return None
-        _model_cache.move_to_end(key)
-        return model, metrics
+@dataclass(frozen=True, slots=True)
+class SimilarPeriodsAnalysis:
+    now: SimilarStretches
+    # None when the history is too short to test the midpoint on a single past day.
+    past: MidpointTest | None
 
 
-def _cache_put(key: _CacheKey, model: AnalogForecastModel, metrics: BacktestMetrics) -> None:
-    """Store a model and its backtest metrics in cache."""
-    with _model_lock:
-        _model_cache[key] = (model, metrics, time.monotonic())
-        _model_cache.move_to_end(key)
-        while len(_model_cache) > _MAX_CACHE_SIZE:
-            evicted_key, _ = _model_cache.popitem(last=False)
-            logger.info("Evicted cached model for %s (LRU)", evicted_key)
+_analyses: OrderedDict[_CacheKey, SimilarPeriodsAnalysis] = OrderedDict()
+_analyses_lock = Lock()
 
 
-def train_and_predict(
-    symbol: str,
-    close: pd.Series,
-    horizon: int,
-    asset_type: AssetType,
-    ohlcv: pd.DataFrame | None = None,
-    n_neighbors: int = 24,
-    lookback: int = 60,
-    backtest_folds: int = 5,
-) -> tuple[ForecastResult, BacktestMetrics]:
-    """Train (or reuse) a model for the given symbol and return predictions."""
+def analyse_similar_periods(
+    close: pd.Series, ohlcv: pd.DataFrame | None, horizon: int
+) -> SimilarPeriodsAnalysis:
     if len(close) < MIN_HISTORY_ROWS:
-        raise ValueError(f"Need at least {MIN_HISTORY_ROWS} data points, got {len(close)}")
+        raise NotEnoughHistory(f"Need at least {MIN_HISTORY_ROWS} prices, got {len(close)}")
 
-    use_ohlcv = ohlcv is not None and "Close" in ohlcv.columns
-    cache_key = (
-        asset_type,
-        symbol,
-        horizon,
-        n_neighbors,
-        lookback,
-        backtest_folds,
-        use_ohlcv,
-        _data_fingerprint(close, ohlcv if use_ohlcv else None),
+    key = (horizon, _fingerprint(close, ohlcv))
+    with _analyses_lock:
+        cached = _analyses.get(key)
+        if cached is not None:
+            _analyses.move_to_end(key)
+            return cached
+
+    table = build_feature_table(close, ohlcv)
+    analysis = SimilarPeriodsAnalysis(
+        now=find_similar_stretches(table, horizon), past=replay_midpoints(table, horizon)
     )
-    cached_entry = _cache_get(cache_key)
-
-    if cached_entry is None:
-        model = AnalogForecastModel(
-            lookback=lookback,
-            horizon=horizon,
-            n_neighbors=n_neighbors,
-        )
-        model.fit(close, ohlcv)
-        metrics = model.backtest(close, ohlcv, n_folds=backtest_folds)
-        _cache_put(cache_key, model, metrics)
-
-        logger.info(
-            "Trained new model for %s/%s (rows=%d, horizon=%d, neighbors=%d, lookback=%d, folds=%d, ohlcv=%s)",
-            asset_type,
-            symbol,
-            len(close),
-            horizon,
-            n_neighbors,
-            lookback,
-            backtest_folds,
-            use_ohlcv,
-        )
-    else:
-        model, metrics = cached_entry
-        logger.info("Cache hit for %s", cache_key)
-
-    forecast = model.predict(close, ohlcv, horizon, asset_type=asset_type)
-
-    return forecast, metrics
+    logger.info("Compared similar periods (rows=%d, horizon=%d)", len(close), horizon)
+    with _analyses_lock:
+        _analyses[key] = analysis
+        while len(_analyses) > MAX_CACHED_ANALYSES:
+            _analyses.popitem(last=False)
+    return analysis
 
 
-def _data_fingerprint(close: pd.Series, ohlcv: pd.DataFrame | None) -> str:
-    """Invalidate models after provider corrections anywhere in their inputs."""
+def clear_analysis_cache() -> None:
+    with _analyses_lock:
+        _analyses.clear()
+
+
+def _fingerprint(close: pd.Series, ohlcv: pd.DataFrame | None) -> str:
+    """Changes when the provider corrects any price or day that went into the analysis."""
     digest = hashlib.sha256(pd.util.hash_pandas_object(close, index=True).to_numpy().tobytes())
     if ohlcv is not None:
         digest.update(str(tuple(ohlcv.columns)).encode())

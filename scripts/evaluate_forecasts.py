@@ -1,104 +1,161 @@
 #!/usr/bin/env python3
-"""Walk-forward evaluation of the ML analog model, the statistical baseline and a no-change forecast.
+"""Score Aurion's forecasts on past days of any daily price series.
 
-At every origin the models see only the previous `--history` rows (the app fetches about 500),
-forecast `--horizon` days ahead and are scored against what actually happened.
+Every --step rows a forecast is made for the next --horizon days from the previous --history rows
+only, as the app would have made it, and compared with what followed. Three methods:
+
+    Range             the shipped range around the last price
+    Similar periods   the shipped range around the similar-periods midpoint
+    Simple            the last price, give or take the volatility of the last 60 days
 
 Usage:
-    python scripts/evaluate_forecasts.py --csv data/sp500.csv --csv data/msft.csv
-    python scripts/evaluate_forecasts.py --ticker AAPL --ticker MSFT --period 10y
+    python scripts/evaluate_forecasts.py --csv data/sp500.csv --csv data/BTC-USD.csv
+    python scripts/evaluate_forecasts.py --ticker AAPL --ticker BTC-USD --period 10y
 
-CSV files need a date column (first column or "Date") and Open/High/Low/Close/Volume columns.
+CSV files need a date column (first column or "Date") and Open/High/Low/Close/Volume columns. A
+name that ends in -USD is a cryptocurrency, any other name a stock. The study behind the shipped
+range is in research/2026-12-range-study.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.ml.model import AnalogForecastModel  # noqa: E402
-from backend.services.forecast import build_stat_forecast  # noqa: E402
+from backend.ml.features import FEATURE_WARMUP_ROWS  # noqa: E402
+from backend.ml.model import (  # noqa: E402
+    LOOKBACK,
+    FeatureTable,
+    build_feature_table,
+    find_similar_stretches,
+)
+from backend.services.range_forecast import RANGE_LEVEL, forecast_range  # noqa: E402
+from backend.services.yahoo import fetch_daily_bars  # noqa: E402
+from backend.ticker_catalog import AssetType  # noqa: E402
 
-Z80 = 1.2816
+FloatArray = NDArray[np.float64]
+
+COLUMNS: Final = ["Open", "High", "Low", "Close", "Volume"]
+# A normal law holds 80% of moves within this many standard deviations.
+NORMAL_80: Final = 1.2816
+SIMPLE_ROWS: Final = 60
+# A miss counts ten times its size in the interval score of an 80% range.
+MISS_PENALTY: Final = 2 / (1 - RANGE_LEVEL / 100)
+DOWNLOAD_TIMEOUT_SECONDS: Final = 30.0
+
+
+@dataclass(frozen=True, slots=True)
+class Forecast:
+    """Log moves from the last close for days 1..horizon."""
+
+    middle: FloatArray
+    lower: FloatArray
+    upper: FloatArray
+
+
+def asset_type_of(name: str) -> AssetType:
+    return "crypto" if name.upper().endswith("-USD") else "stock"
 
 
 def load_csv(path: Path) -> pd.DataFrame:
-    df = pd.read_csv(path)
-    date_col = "Date" if "Date" in df.columns else df.columns[0]
-    df.index = pd.to_datetime(df[date_col])
-    return df[["Open", "High", "Low", "Close", "Volume"]].astype(float).sort_index()
+    frame = pd.read_csv(path)
+    dates = "Date" if "Date" in frame.columns else frame.columns[0]
+    return frame.set_axis(pd.to_datetime(frame[dates]), axis=0)[COLUMNS].astype(float).sort_index()
 
 
 def load_ticker(symbol: str, period: str) -> pd.DataFrame:
-    import yfinance as yf
-
-    df = yf.Ticker(symbol).history(period=period, auto_adjust=True)
-    df.index = pd.DatetimeIndex(df.index).tz_localize(None)
-    return df[["Open", "High", "Low", "Close", "Volume"]].astype(float)
-
-
-def ml_forecast(hist: pd.DataFrame, horizon: int):
-    model = AnalogForecastModel(lookback=60, horizon=horizon, n_neighbors=24)
-    model.fit(hist["Close"], hist)
-    result = model.predict(hist["Close"], hist, horizon)
-    return result.predicted, result.lower, result.upper
+    bars = fetch_daily_bars(symbol, period=period, timeout=DOWNLOAD_TIMEOUT_SECONDS).frame
+    if bars.empty:
+        raise SystemExit(f"Yahoo has no daily prices for {symbol}.")
+    return bars[COLUMNS].astype(float)
 
 
-def stat_forecast(hist: pd.DataFrame, horizon: int):
-    _, forecast, _ = build_stat_forecast(hist["Close"], horizon, "stock")
-    return tuple(np.array([p[key] for p in forecast]) for key in ("predicted", "lower", "upper"))
+def _ranged(close: FloatArray, asset_type: AssetType, middle: FloatArray) -> Forecast:
+    lower, upper = forecast_range(close, len(middle), asset_type, middle).ranges[RANGE_LEVEL]
+    return Forecast(middle, np.log(lower / close[-1]), np.log(upper / close[-1]))
 
 
-def no_change_forecast(hist: pd.DataFrame, horizon: int):
-    last = float(hist["Close"].iloc[-1])
-    daily_vol = float(np.log(hist["Close"]).diff().tail(60).std())
-    half = Z80 * daily_vol * np.sqrt(np.arange(1, horizon + 1))
-    return np.full(horizon, last), last * np.exp(-half), last * np.exp(half)
+def _simple(close: FloatArray, horizon: int) -> Forecast:
+    volatility = float(np.diff(np.log(close))[-SIMPLE_ROWS:].std(ddof=1))
+    half_width = NORMAL_80 * volatility * np.sqrt(np.arange(1, horizon + 1))
+    return Forecast(np.zeros(horizon), -half_width, half_width)
 
 
-MODELS = {"ML analog": ml_forecast, "Statistical": stat_forecast, "No change": no_change_forecast}
+def make_forecasts(
+    close: FloatArray, table: FeatureTable, horizon: int, asset_type: AssetType
+) -> dict[str, Forecast]:
+    similar = find_similar_stretches(table, horizon).center
+    return {
+        "Range": _ranged(close, asset_type, np.zeros(horizon)),
+        "Similar periods": _ranged(close, asset_type, similar),
+        "Simple": _simple(close, horizon),
+    }
+
+
+def score(forecast: Forecast, moves: FloatArray, usual_move: FloatArray) -> dict[str, float]:
+    missed_by = np.maximum(forecast.lower - moves, 0) + np.maximum(moves - forecast.upper, 0)
+    width = forecast.upper - forecast.lower
+    errors = np.abs(np.expm1(forecast.middle - moves)) * 100
+    called = np.sign(forecast.middle[-1])
+    return {
+        "interval_score": float(np.mean((width + MISS_PENALTY * missed_by) / usual_move)),
+        "held_80": float(np.mean(missed_by == 0)),
+        "range_width": float(np.mean(np.exp(forecast.upper) - np.exp(forecast.lower)) * 100),
+        "path_mape": float(errors.mean()),
+        "end_ape": float(errors[-1]),
+        # A midpoint that stays at the last price picks no side and counts as half.
+        "direction": 0.5 if called == 0 else float(called == np.sign(moves[-1])),
+    }
+
+
+def _past_days(rows: int, horizon: int, history: int, step: int) -> Iterator[int]:
+    """Rows to forecast from: `history` rows up to that day, `horizon` rows after it."""
+    yield from range(history - 1, rows - horizon, step)
 
 
 def evaluate(
-    series: dict[str, pd.DataFrame], horizon: int, history: int, step: int
+    series: Mapping[str, pd.DataFrame], horizon: int, history: int, step: int
 ) -> pd.DataFrame:
-    rows = []
-    for name, df in series.items():
-        close = df["Close"].to_numpy()
-        for t in range(history, len(df) - horizon + 1, step):
-            hist = df.iloc[t - history : t]
-            actual, last = close[t : t + horizon], close[t - 1]
-            for model_name, forecast in MODELS.items():
-                try:
-                    pred, lower, upper = forecast(hist, horizon)
-                except (ValueError, RuntimeError):
-                    continue
-                ape = np.abs(pred - actual) / actual
-                move = pred[-1] - last
-                rows.append(
-                    {
-                        "model": model_name,
-                        "series": name,
-                        "path_mape": ape.mean() * 100,
-                        "end_ape": ape[-1] * 100,
-                        "direction": 0.5
-                        if move == 0
-                        else float(np.sign(move) == np.sign(actual[-1] - last)),
-                        "coverage_80": float(np.mean((actual >= lower) & (actual <= upper))),
-                        "range_width": float(np.mean((upper - lower) / last) * 100),
-                    }
+    """One row per method and past day."""
+    results = []
+    steps = np.arange(1, horizon + 1)
+    for name, prices in series.items():
+        asset_type = asset_type_of(name)
+        close = prices["Close"].to_numpy(dtype=np.float64)
+        # Indicators look back only, so one pass serves every past day. The app starts its two
+        # exponential averages at the first day of the history, which moves a midpoint by less than
+        # 0.01% of the price.
+        indicators = build_feature_table(prices["Close"], prices)
+        for day in _past_days(len(prices), horizon, history, step):
+            window = close[day - history + 1 : day + 1]
+            known = slice(day - history + 1, day + 1 - FEATURE_WARMUP_ROWS)
+            table = FeatureTable(indicators.values[known], indicators.log_close[known])
+            usual_move = np.diff(np.log(window)).std(ddof=1) * np.sqrt(steps)
+            moves = np.log(close[day + steps] / close[day])
+            for method, forecast in make_forecasts(window, table, horizon, asset_type).items():
+                results.append(
+                    {"method": method, "series": name, "date": prices.index[day]}
+                    | score(forecast, moves, usual_move)
                 )
-    return pd.DataFrame(rows)
+    return pd.DataFrame(results)
 
 
-def main() -> None:
+def summarize(results: pd.DataFrame) -> pd.DataFrame:
+    return results.drop(columns=["series", "date"]).groupby("method", sort=False).mean()
+
+
+def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -108,21 +165,33 @@ def main() -> None:
     parser.add_argument("--horizon", type=int, action="append")
     parser.add_argument("--history", type=int, default=500)
     parser.add_argument("--step", type=int, default=21)
-    args = parser.parse_args()
-
-    series = {path.stem: load_csv(path) for path in args.csv}
-    series.update({symbol: load_ticker(symbol, args.period) for symbol in args.ticker})
-    if not series:
+    args = parser.parse_args(arguments)
+    args.horizon = args.horizon or [30]
+    if not args.csv and not args.ticker:
         parser.error("pass at least one --csv or --ticker")
+    if min(args.horizon) < 1 or args.step < 1:
+        parser.error("--horizon and --step must be at least 1")
+    shortest = FEATURE_WARMUP_ROWS + LOOKBACK + max(args.horizon) + 1
+    if args.history < shortest:
+        parser.error(f"--history must be at least {shortest} rows for this horizon")
+    return args
 
-    for horizon in args.horizon or [30]:
+
+def main(arguments: Sequence[str] | None = None) -> None:
+    args = parse_arguments(arguments)
+    series = {path.stem: load_csv(path) for path in args.csv}
+    series |= {symbol: load_ticker(symbol, args.period) for symbol in args.ticker}
+    for horizon in args.horizon:
         results = evaluate(series, horizon, args.history, args.step)
-        summary = results.groupby("model")[
-            ["path_mape", "end_ape", "direction", "coverage_80", "range_width"]
-        ].mean()
-        origins = len(results) // max(results["model"].nunique(), 1)
-        print(f"\nHorizon {horizon} days, {origins} forecasts per model")
-        print(summary.round(3).to_string())
+        if results.empty:
+            raise SystemExit(f"No series is longer than {args.history + horizon} rows.")
+        past_days = len(results) // results["method"].nunique()
+        print(f"\nHorizon {horizon} days, {past_days} past days in {len(series)} series")
+        print(summarize(results).round(3).to_string())
+    print(
+        "\ninterval_score: width plus ten times any miss, in the asset's usual moves; lower is "
+        "better.\nheld_80 should be near 0.8. Forecasts closer together than the horizon overlap."
+    )
 
 
 if __name__ == "__main__":

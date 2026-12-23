@@ -1,38 +1,28 @@
-# Aurion Backtest Results
+# Backtest results of version 0.5
 
-Generated: 2026-10-18 11:25 UTC
+This table describes engines that Aurion no longer uses. Version 0.6 replaced both of them. It is kept as a record of what was published at the time.
 
-**Configuration**: horizon=30 days, folds=5
+The evidence for the current forecast is in [research/2026-12-range-study](../research/2026-12-range-study/README.md): 48 assets, 2,831 past days from 2022 to 2026, with intervals, code and the score of every forecast.
 
-## Results
+For the record of one asset, open it in Aurion. For a table like this one with the current engines, run `python scripts/generate_backtest.py`. It downloads today's prices and prints to the screen. To score the current engines on your own price files, run `python scripts/evaluate_forecasts.py --csv prices.csv`.
 
-| Ticker | Type | Rows | ML MAE | ML MAPE% | ML Dir.Acc | Stat MAPE% | Stat Dir.Acc | ML Beats Stat | Notes |
-|--------|------|------|--------|----------|------------|------------|--------------|---------------|-------|
-| AAPL | stock | 501 | 11.29 | 4.36 | 0.5167 | 4.40 | 0.7000 | YES |  |
-| MSFT | stock | 501 | 22.36 | 4.88 | 0.5167 | 4.99 | 0.3800 | YES |  |
-| GOOG | stock | 501 | 25.85 | 8.45 | 0.5067 | 3.88 | 0.4933 | no |  |
-| TSLA | stock | 501 | 19.55 | 5.01 | 0.4133 | 6.13 | 0.3867 | YES |  |
-| AMZN | stock | 501 | 10.88 | 4.61 | 0.4400 | 5.10 | 0.2000 | YES |  |
-| NVDA | stock | 501 | 10.96 | 5.65 | 0.4600 | 3.32 | 0.5467 | no |  |
-| BTC-USD | crypto | 731 | 6684.85 | 9.05 | 0.5500 | 6.57 | 0.6133 | no |  |
-| ETH-USD | crypto | 731 | 291.28 | 13.21 | 0.4900 | 11.56 | 0.4067 | no |  |
+## The table, made on 2026-10-18 with version 0.5
 
-## Summary
+Forecasts of 30 days, five test windows per asset. "Similar periods" was the engine called ML, "trend" the one called Stat.
 
-- **Tickers evaluated**: 8
-- **ML models trained**: 8
-- **ML wins (lower MAPE)**: 4
-- **Stat wins**: 4
-- **Avg ML MAPE**: 6.90%
-- **Avg Stat MAPE**: 5.74%
-- **Avg ML Directional Accuracy**: 0.4867
+| Asset | Days of prices | Similar periods missed by | Similar periods, direction right | Trend missed by | Trend, direction right |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AAPL | 501 | 4.36% | 52% | 4.40% | 70% |
+| MSFT | 501 | 4.88% | 52% | 4.99% | 38% |
+| GOOG | 501 | 8.45% | 51% | 3.88% | 49% |
+| TSLA | 501 | 5.01% | 41% | 6.13% | 39% |
+| AMZN | 501 | 4.61% | 44% | 5.10% | 20% |
+| NVDA | 501 | 5.65% | 46% | 3.32% | 55% |
+| BTC-USD | 731 | 9.05% | 55% | 6.57% | 61% |
+| ETH-USD | 731 | 13.21% | 49% | 11.56% | 41% |
 
-## Notes
+## Why it says little
 
-- **ML MAE**: Mean Absolute Error of the ML analog forecaster
-- **MAPE**: Mean Absolute Percentage Error (lower is better)
-- **Dir.Acc**: Directional accuracy -- share of forecast days where the forecast was on the correct side of the starting price (a flat forecast counts as half)
-- **ML Beats Stat**: Whether the ML model achieved lower MAPE than the statistical baseline
-- Statistical baseline uses a damped log-linear trend anchored at the last close, with volatility bands
-- ML model uses k-nearest-neighbor analog pattern matching
-- Each ticker is scored on only 5 thirty-day windows (the backtest the quality gate uses), so per-ticker numbers are noisy; `scripts/evaluate_forecasts.py` runs a larger walk-forward evaluation
+- Five windows per asset are too few. The study found that a hold rate from five windows is off by about 12 points.
+- The table compares two midpoints with each other, not with the last price. Across the study's 48 assets, neither beat the last price from 2022 to 2026.
+- It says nothing about the range, which is the part of the forecast that can be tested best.

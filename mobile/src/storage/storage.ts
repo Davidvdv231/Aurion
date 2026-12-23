@@ -6,13 +6,8 @@ export interface KeyValueStore {
   removeItem(key: string): Promise<void>;
 }
 
-export function createAsyncStorageAdapter(
-  storage: Pick<KeyValueStore, "getItem" | "setItem" | "removeItem"> = AsyncStorage,
-) {
-  return {
-    getItem: (key: string) => storage.getItem(key),
-    setItem: (key: string, value: string) => storage.setItem(key, value),
-    removeItem: (key: string) => storage.removeItem(key),
-  };
-}
-
+export const storage: KeyValueStore = {
+  getItem: (key) => AsyncStorage.getItem(key),
+  setItem: (key, value) => AsyncStorage.setItem(key, value),
+  removeItem: (key) => AsyncStorage.removeItem(key),
+};
