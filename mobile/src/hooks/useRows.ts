@@ -91,7 +91,7 @@ export function useRows(assets: readonly Asset[], wanted: readonly Asset[] = ass
     } catch (failure: unknown) {
       if (failure instanceof RequestCancelled) return;
       const problem = toApiError(failure);
-      waitUntil.current = Date.now() + (problem.retryAfterSeconds ?? 0) * SECOND;
+      waitUntil.current = problem.at + (problem.retryAfterSeconds ?? 0) * SECOND;
       setError(problem);
     }
   }, [wantedKey, queue]);
@@ -112,6 +112,8 @@ export function useRows(assets: readonly Asset[], wanted: readonly Asset[] = ass
   useEffect(() => () => queue.stop(), [queue]);
 
   const retry = useCallback(() => {
+    // The reader asked, so what comes into view meanwhile may be asked for as well.
+    waitUntil.current = 0;
     setError(null);
     return load();
   }, [load]);
@@ -128,7 +130,7 @@ export function useRows(assets: readonly Asset[], wanted: readonly Asset[] = ass
   }, [retry, queue]);
 
   useReturn((reason, away) => {
-    if (reason === "active" && away > CONNECTIONS_LAST) queue.stop();
+    if (reason === "active" && away > CONNECTIONS_LAST) queue.again();
     if (reason === "active" || error?.kind === "offline") follow();
   });
 

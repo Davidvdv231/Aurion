@@ -13,11 +13,14 @@ export interface RowQueue {
   load: (assets: readonly AssetId[]) => Promise<void>;
   /** Forgets these answers, so that the next `load` asks for them again. */
   forget: (assets: readonly AssetId[]) => void;
+  /** Sends the request that is under way once more, for when its connection may be gone. `load` goes on waiting. */
+  again: () => void;
   stop: () => void;
 }
 
 interface Run {
-  stop: AbortController;
+  /** Stops the request that is under way. */
+  request: AbortController;
   /** The rows of the request that is under way. */
   part: readonly AssetId[];
   /** What this run has asked for. An asset without an answer must not be asked for for ever. */
@@ -39,11 +42,16 @@ export function createRowQueue(
   async function work(run: Run): Promise<void> {
     try {
       for (run.part = nextPart(run); run.part.length > 0; run.part = nextPart(run)) {
-        const { part, asked, stop } = run;
+        const { part, asked, request } = run;
         part.forEach((asset) => asked.add(assetKey(asset)));
-        const results = await market.loadRows(part, stop.signal);
-        if (stop.signal.aborted) throw new RequestCancelled();
-        onPart(part, results);
+        try {
+          const results = await market.loadRows(part, request.signal);
+          if (request.signal.aborted) throw new RequestCancelled();
+          onPart(part, results);
+        } catch (failure: unknown) {
+          const isReplaced = running === run && run.request !== request;
+          if (!isReplaced) throw failure;
+        }
       }
     } finally {
       if (running === run) running = null;
@@ -51,7 +59,7 @@ export function createRowQueue(
   }
 
   function stop(): void {
-    running?.stop.abort();
+    running?.request.abort();
     running = null;
   }
 
@@ -61,7 +69,7 @@ export function createRowQueue(
       const keys = new Set(assets.map(assetKey));
       if (running?.part.some((asset) => keys.has(assetKey(asset)))) return running.done;
       stop();
-      const run: Run = { stop: new AbortController(), part: [], asked: new Set(), done: Promise.resolve() };
+      const run: Run = { request: new AbortController(), part: [], asked: new Set(), done: Promise.resolve() };
       running = run;
       run.done = work(run);
       return run.done;
@@ -73,6 +81,14 @@ export function createRowQueue(
       const old = assets.filter((asset) => !coming.has(assetKey(asset)));
       market.forgetRows(old);
       old.forEach((asset) => running?.asked.delete(assetKey(asset)));
+    },
+
+    again() {
+      if (!running) return;
+      const { request, part, asked } = running;
+      running.request = new AbortController();
+      part.forEach((asset) => asked.delete(assetKey(asset)));
+      request.abort();
     },
 
     stop,

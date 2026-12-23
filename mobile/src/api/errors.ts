@@ -28,6 +28,8 @@ export class ApiError extends Error {
   readonly retryable: boolean;
   readonly retryAfterSeconds: number | null;
   readonly requestId: string | null;
+  /** When it came, in milliseconds: a wait counts from here. */
+  readonly at = Date.now();
 
   constructor(details: ApiErrorDetails) {
     super(details.message || details.code);

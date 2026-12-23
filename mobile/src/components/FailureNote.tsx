@@ -23,21 +23,22 @@ interface FailureNoteProps {
   children?: React.ReactNode;
 }
 
+const secondsLeft = ({ at, retryAfterSeconds }: ApiError) =>
+  Math.max(0, Math.ceil((at + (retryAfterSeconds ?? 0) * SECOND - Date.now()) / SECOND));
+
 /** Seconds left until a rate limit ends, counted from when the error came in. */
 function useSecondsLeft(error: ApiError): number {
-  const wait = error.retryAfterSeconds ?? 0;
-  const [left, setLeft] = useState(wait);
+  const [left, setLeft] = useState(() => secondsLeft(error));
   useEffect(() => {
-    setLeft(wait);
-    if (wait === 0) return undefined;
-    const deadline = Date.now() + wait * SECOND;
+    setLeft(secondsLeft(error));
+    if (secondsLeft(error) === 0) return undefined;
     const timer = setInterval(() => {
-      const next = Math.max(0, Math.ceil((deadline - Date.now()) / SECOND));
+      const next = secondsLeft(error);
       setLeft(next);
       if (next === 0) clearInterval(timer);
     }, SECOND);
     return () => clearInterval(timer);
-  }, [error, wait]);
+  }, [error]);
   return left;
 }
 

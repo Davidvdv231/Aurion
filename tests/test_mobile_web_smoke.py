@@ -305,6 +305,25 @@ def watched(*symbols: str) -> str:
     return f"localStorage.setItem('watchlist-v1', {json.dumps(json.dumps(items))})"
 
 
+def wait_until(page: Page, is_true: Callable[[], bool]) -> None:
+    """Waits for something that shows in the fake API and not on the page."""
+    for _ in range(100):
+        if is_true():
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError("it did not happen within ten seconds")
+
+
+def answer_until(page: Page, api: FakeApi, row: Any, text: str) -> None:
+    """Answers one request after the other until `row` shows `text`."""
+
+    def is_shown() -> bool:
+        api.release()
+        return text in (row.text_content() or "")
+
+    wait_until(page, is_shown)
+
+
 def scroll_to_row(page: Page, symbol: str) -> Any:
     """Scrolls the list down, as a reader does, until the row is on the screen."""
     row = page.get_by_test_id(f"row-{symbol}")
@@ -668,7 +687,7 @@ def test_scrolling_a_watchlist_does_not_throw_a_running_request_away(
 
     # Then the rows on the screen, before those that were only passed on the way.
     api.release()
-    page.wait_for_timeout(300)
+    wait_until(page, lambda: len(api.held or []) == 1)
     api.release()
     expect(row).to_contain_text("$101 to $117")
     for _ in range(4):
@@ -695,6 +714,37 @@ def test_scrolling_does_not_ask_again_while_the_server_refuses(
     page.evaluate(LATER, 61_000)
     expect(scroll_to_row(page, "S50")).to_contain_text("$101 to $117")
     expect(failure).to_have_count(0)
+
+
+def test_a_pull_ends_the_wait_for_all_rows(open_app: OpenApp, api: FakeApi) -> None:
+    # Regression: what came into view while the pull ran was never asked for.
+    api.is_limited = True
+    page = open_app("/watchlist", saved=watched(*(f"S{index:02}" for index in range(60))))
+    failure = page.get_by_test_id("failure")
+    expect(failure).to_contain_text("You can ask again in")
+    api.is_limited = False
+    api.held = []
+    page.evaluate(f"() => {{ ({PULLS})().at(-1).onRefresh(); }}")
+    wait_until(page, lambda: len(api.held or []) == 1)
+    row = scroll_to_row(page, "S20")
+    page.wait_for_timeout(400)
+    answer_until(page, api, row, "$101 to $117")
+    expect(failure).to_have_count(0)
+
+
+def test_a_countdown_goes_on_while_another_failure_is_shown(
+    open_app: OpenApp, api: FakeApi
+) -> None:
+    api.is_limited = True
+    page = open_app()
+    clock = page.get_by_test_id("countdown")
+    expect(clock).to_contain_text("You can ask again in")
+    page.evaluate(LATER, 40_000)
+    api.has_suggestions = False
+    choose(page, "Suggested", "Crypto")
+    expect(page.get_by_test_id("failure")).to_contain_text("Yahoo Finance did not answer")
+    choose(page, "Suggested", "Stocks")
+    expect(clock).to_have_text(re.compile(r"in 1?\d seconds?\."), timeout=3000)
 
 
 def test_one_failed_request_does_not_stop_a_watchlist(open_app: OpenApp, api: FakeApi) -> None:
@@ -730,14 +780,14 @@ def test_only_old_rows_are_called_saved(open_app: OpenApp, api: FakeApi) -> None
     quote = fixture("quotes")["quotes"][0]
     copies = [
         {
-            "quote": {**quote, "symbol": s, "requested_symbol": s},
+            "quote": {**quote, "symbol": s, "requested_symbol": s, "last_close": 99.5},
             "madeAt": "2026-12-01T09:00:00Z",
         }
         for s in symbols
     ]
     saved = f"localStorage.setItem('aurion-rows-v1', {json.dumps(json.dumps(copies))});"
     page = open_app("/watchlist", saved=saved + watched(*symbols))
-    page.wait_for_load_state("networkidle")
+    expect(page.get_by_test_id("row-S00")).to_contain_text("$108.54")
     assert api.quoted == [[f"stock:{s}" for s in symbols[:12]]]
     api.is_down = True
     page.evaluate(f"() => {{ ({PULLS})().at(-1).onRefresh(); }}")
@@ -746,7 +796,6 @@ def test_only_old_rows_are_called_saved(open_app: OpenApp, api: FakeApi) -> None
     expect(failure).not_to_contain_text("saved on")
 
     scroll_to_row(page, "S14")
-    page.wait_for_timeout(400)
     expect(failure).to_contain_text("Some of these rows were saved on 1 December 2026")
 
 
@@ -756,9 +805,7 @@ def test_coming_back_after_a_while_replaces_the_request_that_ran(
     # A phone drops the connections of an app in the background, and the old request never ends well.
     api.held = []
     page = open_app("/watchlist", saved=watched("S00", "S01"))
-    expect(page.get_by_test_id("row-S00")).to_be_visible()
-    page.wait_for_timeout(300)
-    assert len(api.held) == 1
+    wait_until(page, lambda: len(api.held or []) == 1)
     page.evaluate(SHOWN, "hidden")
     page.evaluate(SHOWN, "visible")
     page.wait_for_timeout(300)
@@ -767,8 +814,7 @@ def test_coming_back_after_a_while_replaces_the_request_that_ran(
     page.evaluate(SHOWN, "hidden")
     page.evaluate(LATER, 60_000)
     page.evaluate(SHOWN, "visible")
-    page.wait_for_timeout(300)
-    assert len(api.held) == 2
+    wait_until(page, lambda: len(api.held or []) == 2)
     api.held.pop(0)
     api.release()
     expect(page.get_by_test_id("row-S00")).to_contain_text("$101 to $117")

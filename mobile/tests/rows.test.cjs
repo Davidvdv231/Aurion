@@ -109,6 +109,27 @@ test('an asset that gets no answer is asked for once', async () => {
   assert.equal(requests.length, 1);
 });
 
+test('a request can be sent again while someone waits for it', async () => {
+  // Regression: a pull ended its spinner as soon as the request under it was replaced.
+  const { queue, requests, shown } = slowMarket();
+  let isDone = false;
+  const loading = queue.load(assets.slice(0, 24)).then(() => { isDone = true; });
+  await requests[0].answer();
+  queue.again();
+  await settled();
+  assert.equal(requests[1].signal.aborted, true);
+  assert.equal(isDone, false);
+  assert.deepEqual(requests[2].symbols, names(assets.slice(12, 24)));
+  await requests[2].answer();
+  await loading;
+  assert.equal(shown.length, 24);
+  assert.equal(requests.length, 3);
+
+  queue.again();
+  await settled();
+  assert.equal(requests.length, 3, 'nothing was under way');
+});
+
 test('nothing goes on after the screen has closed', async () => {
   const { queue, requests, shown } = slowMarket();
   const loading = queue.load(assets.slice(0, 24));
