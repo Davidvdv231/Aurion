@@ -9,7 +9,8 @@ permissions:
 
 jobs:
   quality:
-    runs-on: ubuntu-latest
+    # Playwright 1.58 has no browser for Ubuntu 26.04, which "latest" now stands for.
+    runs-on: ubuntu-24.04
     # A hanging browser or download should not hold a runner for the default six hours.
     timeout-minutes: 45
 
