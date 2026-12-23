@@ -16,6 +16,20 @@ beforeEach(async () => {
 });
 afterEach(() => { globalThis.fetch = realFetch; });
 
+const saved = (symbol, madeAt) => ({ quote: { ...fixture("quotes").quotes[0], asset_type: "stock", symbol, requested_symbol: symbol }, madeAt });
+
+test("only a price that just came is new, and not a failure", async () => {
+  const kept = [saved("X0", "2026-12-01T09:00:00Z"), saved("X1", "2026-12-01T09:00:00Z")];
+  const values = new Map([["aurion-rows", JSON.stringify(kept)]]);
+  globalThis.localStorage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const [first, second] = kept;
+  const failure = { asset_type: "stock", requested_symbol: "X0", code: "quote_unavailable", message: "No answer.", retryable: true };
+  globalThis.fetch = async () => Response.json({ ...fixture("quotes"), quotes: [second.quote], failures: [failure] });
+  await market.loadResults(assets.slice(0, 2), new AbortController().signal);
+  const news = market.savedResults(assets.slice(0, 2)).map(({ quote, isNew }) => [quote.symbol, isNew]);
+  assert.deepEqual(Object.fromEntries(news), { [first.quote.symbol]: false, [second.quote.symbol]: true });
+});
+
 const askedIn = (path) => new URL(path, "http://aurion.test").searchParams.get("symbols").split(",").map((pair) => pair.split(":")[1]);
 
 /** Answers with one row per asset after `wait`, but requests that hold a symbol in `broken` fail at once. */

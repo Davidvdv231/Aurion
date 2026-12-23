@@ -51,12 +51,18 @@ export function forgetResult(asset) {
   results.delete(assetKey(asset));
 }
 
+/** Whether a price that only just came is in memory. A failure is no price. */
+function hasNewQuote(quote) {
+  const entry = results.get(keyOf(quote));
+  return Boolean(entry?.quote && isFresh(entry));
+}
+
 /** Saved rows for `assets`, or for everything saved when `assets` is null. `isNew` marks those that only just came. */
 export function savedResults(assets = null) {
   const wanted = assets && new Set(assets.map(assetKey));
   return savedRows()
     .filter(({ quote }) => !wanted || wanted.has(keyOf(quote)))
-    .map((row) => ({ ...row, isNew: Boolean(isFresh(results.get(keyOf(row.quote)))) }));
+    .map((row) => ({ ...row, isNew: hasNewQuote(row.quote) }));
 }
 
 export function suggestionsInMemory(assetType) {
