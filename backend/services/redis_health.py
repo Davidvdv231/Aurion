@@ -1,7 +1,35 @@
+"""One Redis connection that knows when to leave Redis alone.
+
+A Redis that is down or slow costs every caller the full timeout. After one such failure the link
+answers at once with `RedisPaused` for a few seconds, then lets a single call find out whether Redis
+is back. Callers treat both as "no Redis right now" and carry on without it.
+"""
+
 from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
+from threading import Lock
+from typing import Final, TypeVar
+
+from redis import Redis
+from redis.backoff import NoBackoff
+from redis.commands.core import Script
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError
+from redis.exceptions import TimeoutError as RedisTimeoutError
+from redis.retry import Retry
+
+logger = logging.getLogger("stock_predictor.redis")
+
+T = TypeVar("T")
+
+PAUSE_SECONDS: Final = 5.0
+
+
+class RedisPaused(RedisError):
+    """Redis failed a moment ago, so this call was not tried."""
 
 
 class RedisFailureTracker:
@@ -34,3 +62,82 @@ class RedisFailureTracker:
             return
         self._last_logged_at = now
         logger.warning("Redis %s unavailable: %s", self._component, exc)
+
+
+class RedisLink:
+    def __init__(
+        self,
+        url: str,
+        component: str,
+        *,
+        timeout_seconds: float,
+        on_failure: Callable[[str], None] | None = None,
+    ) -> None:
+        self._client = Redis.from_url(
+            url,
+            decode_responses=True,
+            socket_timeout=timeout_seconds,
+            socket_connect_timeout=timeout_seconds,
+            # A restarted Redis leaves dead connections in the pool: reconnect once, at once.
+            retry=Retry(NoBackoff(), 1, supported_errors=(RedisConnectionError,)),
+        )
+        self._component = component
+        self._on_failure = on_failure
+        self._tracker = RedisFailureTracker(component)
+        self._lock = Lock()
+        self._try_again_at: float | None = None
+
+    @property
+    def available(self) -> bool:
+        """Whether the last call got through. Asks nothing."""
+        return self._try_again_at is None
+
+    def call(self, command: Callable[[Redis], T]) -> T:
+        """Run one command. Raises RedisError when Redis fails or is being left alone."""
+        self._wait_for_turn()
+        try:
+            answer = command(self._client)
+        except (RedisConnectionError, RedisTimeoutError) as exc:
+            with self._lock:
+                self._try_again_at = time.monotonic() + PAUSE_SECONDS
+            self._report(exc)
+            raise
+        except RedisError as exc:
+            # Redis answered: only this command or key is at fault.
+            self._report(exc)
+            raise
+        with self._lock:
+            self._try_again_at = None
+        self._tracker.record_success(logger)
+        return answer
+
+    def register_script(self, source: str) -> Script:
+        """A Lua script to run inside `call`. Registering it does not contact Redis."""
+        return self._client.register_script(source)
+
+    def ping(self) -> bool:
+        try:
+            return bool(self.call(lambda client: client.ping()))
+        except RedisError:
+            return False
+
+    def close(self) -> None:
+        try:
+            self._client.close()
+        except Exception as exc:
+            logger.warning("Closing Redis %s failed: %s", self._component, type(exc).__name__)
+
+    def _wait_for_turn(self) -> None:
+        with self._lock:
+            if self._try_again_at is None:
+                return
+            now = time.monotonic()
+            if now < self._try_again_at:
+                raise RedisPaused(f"Redis {self._component} failed a moment ago.")
+            # This caller finds out; the others keep going without Redis until it knows.
+            self._try_again_at = now + PAUSE_SECONDS
+
+    def _report(self, exc: Exception) -> None:
+        self._tracker.record_failure(logger, exc)
+        if self._on_failure is not None:
+            self._on_failure(self._component)

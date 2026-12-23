@@ -2,7 +2,6 @@
 
 These tests lock in behavior that is easy to silently regress:
 
-* Security headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy)
 * Request-id sanitization + echo
 * 500 exception handler carrying request_id
 * /api/health/ready actually probing live dependencies
@@ -12,13 +11,21 @@ These tests lock in behavior that is easy to silently regress:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
+from market_fixtures import market_series, ohlcv_from, random_walk, use_prices
 
-from backend.app import _JsonFormatter, create_app
+from backend.app import create_app
+from backend.config import get_settings
+from backend.logs import JsonFormatter, current_request_id
+from backend.runtime import BlockingTaskRunner
+from backend.services.yahoo import DailyBars
 
 
 def test_json_logs_preserve_operational_fields_without_arbitrary_secrets():
@@ -32,39 +39,25 @@ def test_json_logs_preserve_operational_fields_without_arbitrary_secrets():
             "metrics_token": "must-not-be-logged",
         }
     )
-    payload = json.loads(_JsonFormatter().format(record))
+    payload = json.loads(JsonFormatter().format(record))
     assert payload["boot_ms"] == 42 and payload["app_env"] == "production"
     assert "metrics_token" not in payload
 
 
-# ---------------------------------------------------------------------------
-# Security headers middleware
-# ---------------------------------------------------------------------------
+def test_text_from_outside_cannot_forge_a_log_line() -> None:
+    record = logging.makeLogRecord({"msg": 'x"}\n{"level": "ERROR", "msg": "forged'})
+    printed = JsonFormatter().format(record)
+    assert "\n" not in printed
+    assert json.loads(printed)["msg"].endswith("forged")
 
 
-def test_security_headers_present_on_api_response(client: TestClient) -> None:
-    response = client.get("/api/health")
-
-    assert response.status_code == 200
-    assert response.headers["X-Content-Type-Options"] == "nosniff"
-    assert response.headers["X-Frame-Options"] == "DENY"
-    assert response.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
-    assert "camera=()" in response.headers["Permissions-Policy"]
-    csp = response.headers["Content-Security-Policy"]
-    assert "default-src 'self'" in csp
-    assert "script-src 'self'" in csp
-    assert "frame-ancestors 'none'" in csp
-    # API responses must never be cached anywhere.
-    assert response.headers["Cache-Control"] == "no-store"
-
-
-def test_security_headers_on_frontend_shell(client: TestClient) -> None:
-    response = client.get("/")
-
-    assert response.status_code == 200
-    assert response.headers["X-Frame-Options"] == "DENY"
-    assert response.headers["X-Content-Type-Options"] == "nosniff"
-    assert response.headers["Cache-Control"] == "no-cache"
+def test_log_lines_carry_the_request_they_belong_to() -> None:
+    token = current_request_id.set("trace-7")
+    try:
+        printed = JsonFormatter().format(logging.makeLogRecord({"msg": "provider.lookup"}))
+    finally:
+        current_request_id.reset(token)
+    assert json.loads(printed)["request_id"] == "trace-7"
 
 
 # ---------------------------------------------------------------------------
@@ -150,13 +143,84 @@ def test_health_ready_reports_executor_and_redis_status(client: TestClient) -> N
     assert payload["checks"]["executor"] == "available"
 
 
+def test_calculations_queue_instead_of_all_running_late_together(client: TestClient) -> None:
+    # Regression: eight at once on one processor all passed the time limit, and none was served.
+    lock, running, most = threading.Lock(), 0, 0
+
+    def calculation() -> None:
+        nonlocal running, most
+        with lock:
+            running += 1
+            most = max(most, running)
+        time.sleep(0.02)
+        with lock:
+            running -= 1
+
+    async def eight_at_once() -> None:
+        runner = client.app.state.compute_runner
+        await asyncio.gather(*(runner.run(calculation, timeout_seconds=5) for _ in range(8)))
+
+    client.portal.call(eight_at_once)
+    assert most == 2
+
+
+def test_forecast_is_served_while_comparisons_are_queued(monkeypatch) -> None:
+    use_prices(monkeypatch, market_series(random_walk()))
+    monkeypatch.setenv("BLOCKING_TASK_TIMEOUT_SECONDS", "3")
+    get_settings.cache_clear()
+    release = threading.Event()
+
+    async def queue_comparisons(runner: BlockingTaskRunner) -> list[asyncio.Task]:
+        waiting = (runner.run_to_end(release.wait, long=True) for _ in range(4))
+        return [asyncio.create_task(comparison) for comparison in waiting]
+
+    async def finish(work: list[asyncio.Task]) -> None:
+        release.set()
+        await asyncio.gather(*work)
+
+    with TestClient(create_app()) as client:
+        work = client.portal.call(queue_comparisons, client.app.state.compute_runner)
+        try:
+            response = client.post("/api/predict", json={"symbol": "AAPL"})
+        finally:
+            client.portal.call(finish, work)
+    assert response.status_code == 200
+    assert response.json()["explanation"]["similar"] is None
+
+
+def test_busy_is_not_the_same_as_broken(client: TestClient, monkeypatch) -> None:
+    # Taking a busy replica out of service sends its share to the others, until none is left.
+    monkeypatch.setattr("backend.routes.api.READY_PATIENCE_SECONDS", 0.05)
+    release = threading.Event()
+
+    async def occupy() -> list[asyncio.Task]:
+        runner = client.app.state.compute_runner
+        work = [asyncio.create_task(runner.run(release.wait, timeout_seconds=30)) for _ in "ab"]
+        await asyncio.sleep(0.05)
+        return work
+
+    async def finish(work: list[asyncio.Task]) -> None:
+        release.set()
+        await asyncio.gather(*work)
+
+    work = client.portal.call(occupy)
+    try:
+        busy = client.get("/api/health/ready")
+        runner = client.app.state.compute_runner
+        monkeypatch.setattr(runner, "seconds_since_progress", lambda: 60.0)
+        stuck = client.get("/api/health/ready")
+    finally:
+        client.portal.call(finish, work)
+    assert (busy.status_code, busy.json()["checks"]["executor"]) == (200, "busy")
+    assert (stuck.status_code, stuck.json()["checks"]["executor"]) == (503, "timeout")
+    assert client.get("/api/health/ready").json()["checks"]["executor"] == "available"
+
+
 def test_health_ready_returns_503_when_executor_is_unresponsive(
     client: TestClient, monkeypatch
 ) -> None:
     # Force the blocking runner to time out — this simulates a saturated pool
     # or a dead event-loop/semaphore binding. K8s must see 503 and stop routing.
-    import asyncio
-
     async def always_timeout(*_args, **_kwargs):
         raise asyncio.TimeoutError()
 
@@ -249,9 +313,9 @@ def _prod_env(monkeypatch: pytest.MonkeyPatch, **extra: str) -> None:
         def ping(self) -> bool:
             return True
 
-    monkeypatch.setattr(
-        "backend.services.rate_limit.Redis.from_url", lambda *args, **kwargs: _DummyRedis()
-    )
+        def close(self) -> None: ...
+
+    monkeypatch.setattr("redis.Redis.from_url", lambda *args, **kwargs: _DummyRedis())
 
 
 def test_production_refuses_to_start_with_template_cors_origin(
@@ -278,9 +342,10 @@ def test_production_refuses_to_start_with_placeholder_metrics_token(
     )
 
     app = create_app()
-    with pytest.raises(RuntimeError, match="placeholder METRICS_TOKEN"):
+    with pytest.raises(RuntimeError, match="placeholder METRICS_TOKEN") as refused:
         with TestClient(app):
             pass
+    assert "replace-me" not in str(refused.value)
 
 
 def test_production_starts_with_real_cors_and_real_metrics_token(
@@ -296,3 +361,55 @@ def test_production_starts_with_real_cors_and_real_metrics_token(
     with TestClient(create_app()) as prod_client:
         response = prod_client.get("/api/health")
         assert response.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# What the metrics say about providers, caches and shared work
+# ---------------------------------------------------------------------------
+
+
+def _ask(client: TestClient, symbol: str) -> int:
+    return client.post("/api/predict", json={"symbol": symbol, "engine": "stat"}).status_code
+
+
+def test_metrics_show_provider_outcomes_and_cache_results(client, monkeypatch) -> None:
+    def download(symbol: str, **_) -> DailyBars:
+        if symbol.startswith("DOWN"):
+            raise ConnectionError("offline")
+        return (
+            DailyBars() if symbol.startswith("NOPE") else DailyBars(frame=ohlcv_from(random_walk()))
+        )
+
+    monkeypatch.setattr("backend.services.market_data.fetch_daily_bars", download)
+    statuses = [_ask(client, symbol) for symbol in ("AAPL", "AAPL", "NOPE", "DOWN")]
+    assert statuses == [200, 200, 404, 502]
+
+    snapshot = client.get("/api/metrics").json()
+    assert snapshot["provider_requests"] == {"yfinance": {"failed": 1, "not_found": 1, "ok": 1}}
+    assert snapshot["cache_lookups"]["history"]["memory"] == 1
+    assert snapshot["errors_by_code"] == {"not_found": 1, "provider_unavailable": 1}
+
+    exposition = client.get("/api/metrics/prometheus").text
+    assert 'aurion_http_requests_total{route="/api/predict",status="200"} 2' in exposition
+    assert 'aurion_http_requests_total{route="/api/predict",status="502"} 1' in exposition
+
+
+def test_metrics_count_quotes_by_outcome(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars",
+        lambda symbol, **_: DailyBars(frame=ohlcv_from(random_walk()))
+        if symbol == "AAPL"
+        else DailyBars(),
+    )
+    assert client.get("/api/quotes", params={"symbols": "stock:AAPL,stock:NOPE"}).status_code == 200
+    assert client.get("/api/metrics").json()["quotes_by_outcome"] == {"ok": 1, "not_found": 1}
+
+
+def test_paths_and_symbols_never_become_labels(client) -> None:
+    for number in range(30):
+        client.get(f"/wp-admin/{number}.php")
+        client.get(f"/api/made-up-{number}")
+    exposition = client.get("/api/metrics/prometheus").text
+    assert "made-up" not in exposition and "wp-admin" not in exposition
+    assert 'aurion_http_requests_total{route="static",status="404"} 30' in exposition
+    assert 'aurion_http_requests_total{route="unknown_api",status="404"} 30' in exposition

@@ -51,12 +51,15 @@ def tell_similar_periods(similar: SimilarStretches, horizon: int, asset_type: As
     days = "days" if asset_type == "crypto" else "trading days"
     count = len(similar.stretches)
     higher = round(similar.share_higher * count)
-    direction = "gained" if similar.mean_return >= 0 else "lost"
+    average = f"{abs(similar.mean_return) * 100:.1f}%"
+    if average == "0.0%":
+        outcome = "ended about where they started"
+    else:
+        outcome = f"{'gained' if similar.mean_return > 0 else 'lost'} {average}"
     sentences = [
         f"Of the {count} stretches most like the last {LOOKBACK} {days}, {higher} ended higher "
         f"{horizon} {days} later.",
-        f"On average they {direction} {abs(similar.mean_return) * 100:.1f}%, "
-        "with closer matches counting for more.",
+        f"On average they {outcome}, with closer matches counting for more.",
     ]
     if similar.shrunk_toward_no_change:
         sentences.append("They disagree too much for that average to say much.")

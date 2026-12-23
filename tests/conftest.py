@@ -17,14 +17,17 @@ with patch("backend.config._load_local_env"):
     from backend.app import create_app
 
 from backend.config import get_settings
+from backend.services import exchange_rates
 
 APP_ENV_VARS = [
     "APP_ENV",
     "BLOCKING_TASK_TIMEOUT_SECONDS",
+    "COMPUTE_MAX_WORKERS",
     "CORS_ALLOW_ORIGINS",
     "EXECUTOR_MAX_WORKERS",
     "HISTORY_CACHE_TTL_SECONDS",
     "MEMORY_CACHE_MAX_ITEMS",
+    "MEMORY_CACHE_MAX_MB",
     "MEMORY_CACHE_SWEEP_BATCH_SIZE",
     "METRICS_TOKEN",
     "REDIS_URL",
@@ -33,6 +36,7 @@ APP_ENV_VARS = [
     "RATE_LIMIT_MAX_REQUESTS_SEARCH",
     "RATE_LIMIT_MAX_REQUESTS_QUOTES",
     "RATE_LIMIT_FAIL_OPEN",
+    "RATE_LIMIT_REDIS_URL",
     "TOP_CACHE_TTL_SECONDS",
     "TOP_ASSETS_TIMEOUT_SECONDS",
     "RATE_LIMIT_WINDOW_SECONDS",
@@ -62,6 +66,13 @@ def clear_settings_cache(monkeypatch, tmp_path) -> None:
     for name, value in originals.items():
         if value is not None:
             os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
+def forget_exchange_rates() -> None:
+    exchange_rates._rate_cache.clear()
+    yield
+    exchange_rates._rate_cache.clear()
 
 
 @pytest.fixture

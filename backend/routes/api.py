@@ -9,7 +9,7 @@ from functools import partial
 from fastapi import APIRouter, Header, Query
 from fastapi import Request as FastAPIRequest
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
@@ -29,15 +29,18 @@ from backend.models import (
 )
 from backend.runtime import BlockingTaskRunner
 from backend.services.cache import CacheBackend
-from backend.services.context import ServiceContext
+from backend.services.context import ServiceContext, calculate, measured
 from backend.services.discovery import resolve_top_assets
-from backend.services.metrics import PredictionMetrics
+from backend.services.metrics import Metrics
 from backend.services.prediction import build_prediction_response
 from backend.services.quotes import build_quotes, build_range_history, parse_assets
 from backend.services.rate_limit import RateLimiter
 from backend.ticker_catalog import AssetType, search_tickers
 
 router = APIRouter()
+
+READY_PATIENCE_SECONDS = 2.0
+TOP_ASSETS_PROVIDERS = {"stock": "yahoo_trending", "crypto": "coingecko"}
 
 
 def _check_metrics_token(request: FastAPIRequest, authorization: str | None) -> None:
@@ -70,7 +73,7 @@ def _rate_limiter(request: FastAPIRequest) -> RateLimiter:
     return request.app.state.rate_limiter
 
 
-def _metrics(request: FastAPIRequest) -> PredictionMetrics:
+def _metrics(request: FastAPIRequest) -> Metrics:
     return request.app.state.metrics
 
 
@@ -89,17 +92,18 @@ def _context(request: FastAPIRequest) -> ServiceContext:
         provider_runner=_provider_runner(request),
         compute_runner=_compute_runner(request),
         single_flight=request.app.state.single_flight,
+        metrics=_metrics(request),
     )
 
 
-async def _predict_impl(request: FastAPIRequest, payload: PredictRequest) -> PredictResponse:
+async def _predict_impl(request: FastAPIRequest, payload: PredictRequest) -> Response:
     await run_in_threadpool(
         _rate_limiter(request).enforce_predict_limit, request=request, engine=payload.engine
     )
+    context = _context(request)
     response = await build_prediction_response(
         payload,
-        context=_context(request),
-        metrics=_metrics(request),
+        context=context,
         request_id=getattr(request.state, "request_id", None),
     )
     # Store latest evaluation for the validation-summary endpoint
@@ -109,18 +113,22 @@ async def _predict_impl(request: FastAPIRequest, payload: PredictRequest) -> Pre
         "evaluation": response.evaluation.model_dump(),
         "generated_at": response.generated_at,
     }
-    return response
+    # Returned as text, because FastAPI would check and convert the whole response once more on the
+    # event loop, where every other request has to wait for it.
+    body = await calculate(response.model_dump_json, context)
+    return Response(body, media_type="application/json")
 
 
 @router.get("/api/health", response_model=HealthResponse)
-def health(request: FastAPIRequest) -> HealthResponse:
+async def health(request: FastAPIRequest) -> HealthResponse:
     cache = _cache_backend(request)
     uptime = int(time.monotonic() - request.app.state.boot_time)
 
     return HealthResponse(
         status="ok",
         timestamp=datetime.now(timezone.utc).isoformat(),
-        redis=cache.redis_ping(),
+        # What the last call showed: a liveness check must not wait for Redis.
+        redis=cache.redis_status,
         cache_size=cache.memory_size,
         uptime_seconds=uptime,
     )
@@ -131,10 +139,11 @@ async def health_ready(request: FastAPIRequest) -> JSONResponse:
     """Readiness probe that verifies live dependencies, not just library imports.
 
     Checks:
-      * Redis connectivity (when configured) — required in production.
-      * Blocking task executor can accept and complete a trivial call under
-        the configured readiness budget. This catches a saturated thread pool
-        or a dead event-loop/semaphore binding before traffic is routed.
+      * Redis connectivity (when configured). Required in production, where requests are refused
+        while the shared rate limits are out of reach, and with RATE_LIMIT_FAIL_OPEN=false.
+      * The calculation threads complete a trivial call in time, or are at least getting work
+        done. Busy is fine: taking a busy replica away only makes the others busier. Threads that
+        all hang, or a dead event-loop/semaphore binding, are not.
 
     Returns 200 only when every required check passes. 503 otherwise — K8s
     will stop routing traffic, which is the correct behavior when we are
@@ -144,30 +153,24 @@ async def health_ready(request: FastAPIRequest) -> JSONResponse:
     ready = True
 
     settings = _settings(request)
-    cache = _cache_backend(request)
 
     # --- Redis check ---
-    try:
-        redis_status = await asyncio.wait_for(run_in_threadpool(cache.redis_ping), timeout=2.0)
-    except Exception:
-        redis_status = "unavailable"
+    # Asks the connection that counts requests. The cache works without Redis, and so do the limits
+    # unless they are strict.
+    redis_status = await run_in_threadpool(_rate_limiter(request).redis_ping)
     checks["redis"] = redis_status
-    # In production Redis is mandatory; in dev "not_configured" is acceptable.
-    if redis_status == "unavailable":
-        ready = False
-    if settings.is_production and redis_status != "connected":
+    if redis_status == "unavailable" and settings.rate_limits_need_redis:
         ready = False
 
     # --- Blocking executor check ---
-    # Submit a trivial callable with a tight timeout. If the pool is wedged or
-    # the per-loop semaphore is mis-bound, the timeout fires and readiness fails.
+    runner = _compute_runner(request)
     try:
-        runner = _compute_runner(request)
-        await runner.run(lambda: True, timeout_seconds=2.0)
+        await runner.run(lambda: True, timeout_seconds=READY_PATIENCE_SECONDS)
         checks["executor"] = "available"
     except asyncio.TimeoutError:
-        checks["executor"] = "timeout"
-        ready = False
+        busy = runner.seconds_since_progress() < settings.blocking_task_timeout_seconds
+        checks["executor"] = "busy" if busy else "timeout"
+        ready = ready and busy
     except Exception:
         checks["executor"] = "unavailable"
         ready = False
@@ -199,6 +202,15 @@ def metrics_prometheus(
     body = _metrics(request).prometheus_exposition(
         uptime_seconds=uptime,
         cache_size=cache.memory_size,
+        cache_bytes=cache.memory_bytes,
+        redis_available={
+            component: status == "connected"
+            for component, status in (
+                ("cache", cache.redis_status),
+                ("rate_limit", _rate_limiter(request).redis_status),
+            )
+            if status != "not_configured"
+        },
     )
     return PlainTextResponse(content=body, media_type="text/plain; charset=utf-8")
 
@@ -222,6 +234,13 @@ def ticker_search(
     )
 
 
+def _top_assets_outcome(answer: tuple[list[dict], str]) -> str | None:
+    source = answer[1]
+    if source.startswith("cache:"):
+        return None
+    return "failed" if source == "catalog_fallback" else "ok"
+
+
 @router.get("/api/top-assets", response_model=TopAssetsResponse)
 @router.get("/api/top-stocks", response_model=TopAssetsResponse, include_in_schema=False)
 async def top_assets(
@@ -230,16 +249,25 @@ async def top_assets(
     asset_type: AssetType = Query("stock", description="stock or crypto"),
 ) -> TopAssetsResponse:
     await run_in_threadpool(_rate_limiter(request).enforce_search_limit, request=request)
+    context = _context(request)
+    look_up = partial(
+        measured,
+        TOP_ASSETS_PROVIDERS[asset_type],
+        partial(
+            resolve_top_assets,
+            limit=limit,
+            asset_type=asset_type,
+            cache_backend=context.cache_backend,
+            settings=context.settings,
+        ),
+        context.metrics,
+        _top_assets_outcome,
+    )
     try:
-        items, source = await _provider_runner(request).run(
-            partial(
-                resolve_top_assets,
-                limit=limit,
-                asset_type=asset_type,
-                cache_backend=_cache_backend(request),
-                settings=_settings(request),
-            ),
-            timeout_seconds=_settings(request).top_assets_timeout_seconds,
+        items, source = await context.single_flight.run(
+            ("top_assets", asset_type, limit),
+            lambda: context.provider_runner.run_to_end(look_up),
+            timeout_seconds=context.settings.top_assets_timeout_seconds,
         )
     except asyncio.TimeoutError as exc:
         raise ServiceError(
@@ -266,8 +294,10 @@ async def predict_get(
     horizon: int = Query(30, ge=7, le=45, description="Days to forecast"),
     engine: EngineType = Query("stat", description="Prediction engine"),
     asset_type: AssetType = Query("stock", description="stock or crypto"),
-    display_currency: str = Query("USD", description="Currency for displayed prices"),
-) -> PredictResponse:
+    display_currency: str = Query(
+        "USD", max_length=10, description="Currency for displayed prices"
+    ),
+) -> Response:
     try:
         payload = PredictRequest(
             symbol=symbol,
@@ -283,7 +313,7 @@ async def predict_get(
 
 
 @router.post("/api/predict", response_model=PredictResponse)
-async def predict_post(request: FastAPIRequest, payload: PredictRequest) -> PredictResponse:
+async def predict_post(request: FastAPIRequest, payload: PredictRequest) -> Response:
     return await _predict_impl(request, payload)
 
 

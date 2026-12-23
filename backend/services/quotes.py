@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from functools import partial
@@ -23,7 +24,7 @@ from backend.models import (
 )
 from backend.services.assessment import judge_range
 from backend.services.conditions import measure_conditions
-from backend.services.context import ServiceContext, load_history
+from backend.services.context import ServiceContext, calculate, load_history
 from backend.services.market_series import MarketSeries
 from backend.services.range_forecast import backtest_range, forecast_range
 from backend.services.trading_calendar import exchange_for, next_sessions
@@ -119,15 +120,15 @@ async def _quote_or_failure(
     asset_type, symbol = asset
     try:
         series = await load_history(symbol, asset_type, context)
-        return await context.compute_runner.run(
-            partial(_build_quote, series, asset, horizon),
-            timeout_seconds=context.settings.blocking_task_timeout_seconds,
-        )
+        quote = await calculate(partial(_build_quote, series, asset, horizon), context)
+        context.metrics.quotes.add("ok")
+        return quote
     except ServiceError as exc:
         code, message, retryable = exc.code, exc.message, exc.retryable
     except Exception:
         logger.exception("Quote failed for %s:%s", asset_type, symbol)
         code, message, retryable = "quote_unavailable", "This quote could not be made.", True
+    context.metrics.quotes.add(code)
     return QuoteFailure(
         requested_symbol=symbol,
         asset_type=asset_type,
@@ -141,14 +142,24 @@ async def build_quotes(
     assets: Sequence[Asset], horizon: int, context: ServiceContext
 ) -> QuotesResponse:
     """One row per asset. An asset that fails is reported and leaves the others alone."""
+    started = time.perf_counter()
     results = await asyncio.gather(
         *(_quote_or_failure(asset, horizon, context) for asset in assets)
+    )
+    failures = [result for result in results if isinstance(result, QuoteFailure)]
+    logger.info(
+        "quotes.completed",
+        extra={
+            "requested": len(results),
+            "failed": len(failures),
+            "duration_ms": round((time.perf_counter() - started) * 1000),
+        },
     )
     return QuotesResponse(
         generated_at=_now(),
         horizon_days=horizon,
         quotes=[result for result in results if isinstance(result, Quote)],
-        failures=[result for result in results if isinstance(result, QuoteFailure)],
+        failures=failures,
     )
 
 
@@ -187,7 +198,4 @@ async def build_range_history(
     symbol: str, asset_type: AssetType, horizon: int, context: ServiceContext
 ) -> RangeHistoryResponse:
     series = await load_history(symbol, asset_type, context)
-    return await context.compute_runner.run(
-        partial(_build_range_history, series, asset_type, horizon),
-        timeout_seconds=context.settings.blocking_task_timeout_seconds,
-    )
+    return await calculate(partial(_build_range_history, series, asset_type, horizon), context)

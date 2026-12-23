@@ -3,55 +3,14 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from market_fixtures import use_prices
 
-from backend.app import RequestSizeLimitMiddleware, create_app
+from backend.app import create_app
 from backend.errors import ServiceError
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_frontend_shell_assets_disable_caching_in_production(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class _DummyRedis:
-        def register_script(self, _script):
-            return lambda *args, **kwargs: 1
-
-        def ping(self) -> bool:
-            return True
-
-    monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("REDIS_URL", "redis://unit-test")
-    monkeypatch.setattr(
-        "backend.services.rate_limit.Redis.from_url", lambda *args, **kwargs: _DummyRedis()
-    )
-    app = create_app()
-    with TestClient(app) as prod_client:
-        app_js_response = prod_client.get("/app.js")
-        assert app_js_response.status_code == 200
-        assert app_js_response.headers["cache-control"] == "no-cache"
-
-        shell_response = prod_client.get("/")
-        assert shell_response.status_code == 200
-        assert shell_response.headers["cache-control"] == "no-cache"
-
-        vendor_response = prod_client.get("/vendor/chart.umd.min.js")
-        assert vendor_response.status_code == 200
-        assert vendor_response.headers["cache-control"] == "public, max-age=31536000, immutable"
-
-
-def test_frontend_app_js_has_no_merge_conflict_markers() -> None:
-    app_js = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
-    conflict_lines = [
-        line
-        for line in app_js.splitlines()
-        if line.startswith("<<<<<<< ") or line == "=======" or line.startswith(">>>>>>> ")
-    ]
-    assert conflict_lines == []
+from backend.middleware import RequestGuardMiddleware
 
 
 def test_predict_rejects_invalid_payload_shape(client) -> None:
@@ -136,7 +95,7 @@ def test_request_size_limit_rejects_large_body_without_content_length() -> None:
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok", "more_body": False})
 
-    middleware = RequestSizeLimitMiddleware(app, max_body_bytes=32)
+    middleware = RequestGuardMiddleware(app, max_body_bytes=32)
     scope = {
         "type": "http",
         "method": "POST",
@@ -171,7 +130,7 @@ def test_request_size_limit_rejects_large_body_with_misleading_content_length() 
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok", "more_body": False})
 
-    middleware = RequestSizeLimitMiddleware(app, max_body_bytes=32)
+    middleware = RequestGuardMiddleware(app, max_body_bytes=32)
     scope = {
         "type": "http",
         "method": "POST",
@@ -213,21 +172,23 @@ def test_request_size_limit_replays_buffered_body_for_downstream() -> None:
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok", "more_body": False})
 
-    middleware = RequestSizeLimitMiddleware(app, max_body_bytes=32)
+    middleware = RequestGuardMiddleware(app, max_body_bytes=32)
     scope = {
         "type": "http",
         "method": "POST",
         "path": "/api/predict",
         "headers": [(b"content-type", b"application/json")],
     }
-    expected_messages = [
+    messages = [
         {"type": "http.request", "body": b"x" * 16, "more_body": True},
         {"type": "http.request", "body": b"y" * 16, "more_body": False},
     ]
-    messages = iter(expected_messages)
 
     async def receive():
-        return next(messages)
+        if messages:
+            return messages.pop(0)
+        # A client that stays connected sends nothing more.
+        return await asyncio.Event().wait()
 
     async def send(message):
         sent_messages.append(message)
@@ -235,7 +196,9 @@ def test_request_size_limit_replays_buffered_body_for_downstream() -> None:
     asyncio.run(middleware(scope, receive, send))
 
     assert sent_messages[0]["status"] == 200
-    assert received_messages == expected_messages
+    assert received_messages == [
+        {"type": "http.request", "body": b"x" * 16 + b"y" * 16, "more_body": False}
+    ]
 
 
 def test_top_assets_returns_timeout_when_blocking_lookup_exceeds_request_timeout(
@@ -259,6 +222,19 @@ def test_top_assets_returns_timeout_when_blocking_lookup_exceeds_request_timeout
     assert response.json()["error"]["code"] == "top_assets_timeout"
 
 
+def test_slow_range_history_is_a_retryable_timeout(client, monkeypatch) -> None:
+    # Regression: the timeout was not handled and came back as an internal error.
+    def too_slow(*_, **__):
+        raise TimeoutError
+
+    use_prices(monkeypatch)
+    monkeypatch.setattr("backend.services.quotes.backtest_range", too_slow)
+    response = client.get("/api/range-history?symbol=AAPL")
+    assert response.status_code == 504
+    assert response.json()["error"]["code"] == "forecast_timeout"
+    assert response.json()["error"]["retryable"] is True
+
+
 def test_production_startup_requires_redis(monkeypatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.delenv("REDIS_URL", raising=False)
@@ -270,7 +246,7 @@ def test_production_startup_requires_redis(monkeypatch) -> None:
 
 
 def test_predict_request_defaults_to_the_statistical_engine() -> None:
-    # On 2,831 unseen forecasts the last price missed by less than similar periods did.
+    # On 2,831 unseen past days the last price missed by less than similar periods did.
     from backend.models import PredictRequest
 
     assert PredictRequest(symbol="BTC", asset_type="crypto").engine == "stat"

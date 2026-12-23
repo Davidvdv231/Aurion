@@ -12,7 +12,7 @@ from yfinance.exceptions import YFRateLimitError
 
 from backend.services.yahoo import ProviderAnswerError, SymbolMismatchError, fetch_daily_bars
 
-PRICES = {"AAPL": 340.0, "KO": 92.0, "XOM": 155.0, "SHEL.L": 3620.0}
+PRICES = {"USDEUR=X": 0.9, "EUR=X": 0.9, "AAPL": 340.0, "KO": 92.0, "XOM": 155.0, "SHEL.L": 3620.0}
 
 
 class FakeResponse:
@@ -100,6 +100,20 @@ def test_answer_for_another_symbol_is_refused(yahoo_http: None) -> None:
     with patch("backend.services.yahoo._response_metadata", return_value={"symbol": "AAPL"}):
         with pytest.raises(SymbolMismatchError):
             fetch_daily_bars("KO", period="5d", timeout=5)
+
+
+@pytest.mark.parametrize(("requested", "answered"), [("USDEUR=X", "EUR=X"), ("EUR=X", "USDEUR=X")])
+def test_short_name_of_a_dollar_pair_is_the_same_pair(yahoo_http, requested, answered) -> None:
+    # Yahoo uses either name for the same rate, and changes its mind between two requests.
+    with patch("backend.services.yahoo._response_metadata", return_value={"symbol": answered}):
+        assert not fetch_daily_bars(requested, period="5d", timeout=5).frame.empty
+
+
+@pytest.mark.parametrize("answered", ["JPY=X", "EURUSD=X", "EUR"])
+def test_another_currency_pair_is_still_refused(yahoo_http, answered) -> None:
+    with patch("backend.services.yahoo._response_metadata", return_value={"symbol": answered}):
+        with pytest.raises(SymbolMismatchError):
+            fetch_daily_bars("USDEUR=X", period="5d", timeout=5)
 
 
 def test_provider_failure_is_not_mistaken_for_an_unknown_symbol() -> None:

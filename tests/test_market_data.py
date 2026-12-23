@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from urllib.error import URLError
 
@@ -21,7 +22,7 @@ from backend.services.market_data import (
     fetch_close_prices,
     infer_currency,
 )
-from backend.services.market_series import is_stale
+from backend.services.market_series import from_cache_payload, is_stale
 from backend.services.yahoo import DailyBars
 
 
@@ -642,26 +643,12 @@ def test_top_assets_refetch_when_the_cache_holds_too_few(monkeypatch: pytest.Mon
     assert len(items) == 3
 
 
-class _FakeResponse:
-    def __init__(self, body: bytes) -> None:
-        self._body = body
-
-    def read(self) -> bytes:
-        return self._body
-
-    def __enter__(self) -> _FakeResponse:
-        return self
-
-    def __exit__(self, *exc_info: object) -> None:
-        return None
-
-
 def _fake_urlopen(payload: object):
     def fake_urlopen(request, timeout=None):
         if isinstance(payload, Exception):
             raise payload
         body = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
-        return _FakeResponse(body)
+        return io.BytesIO(body)
 
     return fake_urlopen
 
@@ -723,3 +710,120 @@ def test_coingecko_parser_returns_nothing_for_bad_responses(
     monkeypatch.setattr("backend.services.discovery.urlopen", _fake_urlopen(payload))
 
     assert _fetch_coingecko_top() == []
+
+
+def test_endless_answer_is_abandoned(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Endless(io.RawIOBase):
+        sent = 0
+
+        def read1(self, size: int = -1) -> bytes:
+            self.sent += size
+            assert self.sent < 10_000_000, "Kept reading"
+            return b"x" * size
+
+    monkeypatch.setattr("backend.services.discovery.urlopen", lambda *_, **__: Endless())
+    assert _fetch_yahoo_trending("US") == []
+
+
+def test_answer_that_trickles_in_is_abandoned(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [0.0]
+
+    class Trickle(io.RawIOBase):
+        def read1(self, size: int = -1) -> bytes:
+            clock[0] += 1.0
+            assert clock[0] < 100, "Kept waiting"
+            return b"x"
+
+    monkeypatch.setattr("backend.services.discovery.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("backend.services.discovery.urlopen", lambda *_, **__: Trickle())
+    assert _fetch_coingecko_top() == []
+
+
+@pytest.mark.parametrize("items", [["junk"], [{"symbol": "AAPL"}], [{"symbol": 5}] * 25, "junk"])
+def test_unusable_suggestions_in_the_cache_are_replaced(
+    monkeypatch: pytest.MonkeyPatch, items: object
+) -> None:
+    monkeypatch.setattr("backend.services.discovery.urlopen", _fake_urlopen(URLError("offline")))
+    cache = CacheBackend(_settings())
+    cache.set_json("top-assets:stock", {"source": "live_yahoo", "items": items}, 60)
+    answer, source = resolve_top_assets(5, "stock", cache, _settings())
+    assert source == "catalog_fallback"
+    assert len(answer) == 5
+
+
+# ---------------------------------------------------------------------------
+# Coins asked for as stocks, and the other way round
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("symbol", "asked_as", "instrument", "right_type"),
+    [
+        ("BTC-USD", "stock", "CRYPTOCURRENCY", "crypto"),
+        ("BTC-USD", "stock", None, "crypto"),
+        ("ETH-EUR", "stock", None, "crypto"),
+        ("BRK-B", "crypto", "EQUITY", "stock"),
+        ("BRK-B", "crypto", None, "stock"),
+        ("VOLV-B.ST", "crypto", "EQUITY", "stock"),
+    ],
+)
+def test_asset_of_the_other_type_is_refused_with_the_right_one(
+    monkeypatch: pytest.MonkeyPatch, symbol, asked_as, instrument, right_type
+) -> None:
+    # Regression: BTC-USD as a stock got a forecast without weekends.
+    calls: list[str] = []
+
+    def download(ticker: str, **_: object) -> DailyBars:
+        calls.append(ticker)
+        frame = _yf_frame(ticker, _rising())
+        return DailyBars(frame=frame, quote_currency="USD", instrument_type=instrument)
+
+    monkeypatch.setattr("backend.services.market_data.fetch_daily_bars", download)
+    cache = CacheBackend(_settings())
+    for _ in range(2):
+        with pytest.raises(ServiceError) as refused:
+            _fetch(symbol, asked_as, cache)
+        assert (refused.value.status_code, refused.value.code) == (400, "wrong_asset_type")
+        assert refused.value.details == {"asset_type": right_type}
+        assert symbol in refused.value.message
+    assert calls == [symbol]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "asset_type", "instrument", "resolved"),
+    [
+        # BTC and ETH are also the tickers of funds on American exchanges.
+        ("BTC", "stock", "ETF", "BTC"),
+        ("BRK.B", "stock", "EQUITY", "BRK-B"),
+        ("^GSPC", "stock", "INDEX", "^GSPC"),
+        ("ETH-BTC", "crypto", "CRYPTOCURRENCY", "ETH-BTC"),
+        ("SOL", "crypto", None, "SOL-USD"),
+    ],
+)
+def test_asset_of_the_right_type_is_served(
+    monkeypatch: pytest.MonkeyPatch, symbol, asset_type, instrument, resolved
+) -> None:
+    bars = DailyBars(
+        frame=_yf_frame(resolved, _rising()), quote_currency="USD", instrument_type=instrument
+    )
+    monkeypatch.setattr("backend.services.market_data.fetch_daily_bars", lambda *_, **__: bars)
+    assert _fetch(symbol, asset_type).resolved_symbol == resolved
+
+
+@pytest.mark.parametrize("field", ["name", "quoted_as"])
+def test_cached_history_with_an_unreadable_label_is_ignored(field: str) -> None:
+    series = from_cache_payload(_cache_entry(), "stock")
+    assert series.name == "Apple"
+    with pytest.raises(ValueError, match="label"):
+        from_cache_payload({**_cache_entry(), field: ["not", "text"]}, "stock")
+
+
+def _cache_entry() -> dict[str, object]:
+    return {
+        "resolved_symbol": "AAPL",
+        "currency": "USD",
+        "name": "Apple",
+        "quoted_as": "USD",
+        "dates": ["2026-12-17", "2026-12-18"],
+        "columns": {"Close": [100.0, 101.0]},
+    }

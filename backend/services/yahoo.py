@@ -7,6 +7,7 @@ dictionary, so two requests running at the same time receive each other's prices
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -19,6 +20,7 @@ logger = logging.getLogger("stock_predictor.yahoo")
 
 # How Yahoo words "this symbol does not exist". Any other complaint is Yahoo's own trouble.
 UNKNOWN_SYMBOL_ANSWERS = ("No data found", "Data doesn't exist")
+DOLLAR_PAIR = re.compile(r"USD([A-Z]{3}=X)")
 
 
 class SymbolMismatchError(RuntimeError):
@@ -37,6 +39,8 @@ class DailyBars:
     # Yahoo's own label, which can name a sub-unit: "GBp" is pence, not pounds.
     quote_currency: str | None = None
     name: str | None = None
+    # What Yahoo says this is: "EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY", ...
+    instrument_type: str | None = None
 
 
 def _naive_dates(frame: pd.DataFrame) -> pd.DataFrame:
@@ -58,6 +62,11 @@ def _response_metadata(ticker: yf.Ticker) -> dict[str, object]:
 
 def _text(value: object) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
+
+
+def _one_name(symbol: str) -> str:
+    """The same text for both names Yahoo uses for a dollar pair: "USDEUR=X" and "EUR=X"."""
+    return DOLLAR_PAIR.sub(r"\1", symbol.upper())
 
 
 def _is_unknown_symbol(error: YFPricesMissingError) -> bool:
@@ -110,10 +119,11 @@ def fetch_daily_bars(
 
     metadata = _response_metadata(ticker)
     answered_symbol = metadata.get("symbol")
-    if isinstance(answered_symbol, str) and answered_symbol.upper() != symbol.upper():
+    if isinstance(answered_symbol, str) and _one_name(answered_symbol) != _one_name(symbol):
         raise SymbolMismatchError(f"Requested {symbol}, received {answered_symbol}")
     return DailyBars(
         frame=_naive_dates(frame),
         quote_currency=_text(metadata.get("currency")),
         name=_text(metadata.get("longName")) or _text(metadata.get("shortName")),
+        instrument_type=_text(metadata.get("instrumentType")),
     )

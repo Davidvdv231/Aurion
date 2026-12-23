@@ -91,6 +91,9 @@ def from_cache_payload(payload: dict[str, Any], asset_type: AssetType) -> Market
 
     quality = payload.get("data_quality")
     warnings = payload.get("data_warnings")
+    labels = (payload.get("quoted_as"), payload.get("name"))
+    if any(label is not None and not isinstance(label, str) for label in labels):
+        raise ValueError("History cache entry with an unreadable label")
     stale = is_stale(close, asset_type)
     return MarketSeries(
         close=close.rename(None),
@@ -101,8 +104,13 @@ def from_cache_payload(payload: dict[str, Any], asset_type: AssetType) -> Market
         data_quality=cast(DataQuality, quality)
         if quality in ("clean", "patched", "degraded")
         else "clean",
-        data_warnings=with_staleness(warnings if isinstance(warnings, list) else [], stale),
+        data_warnings=with_staleness(
+            [text for text in warnings if isinstance(text, str)]
+            if isinstance(warnings, list)
+            else [],
+            stale,
+        ),
         stale=stale,
-        quoted_as=payload.get("quoted_as"),
-        name=payload.get("name"),
+        quoted_as=labels[0],
+        name=labels[1],
     )

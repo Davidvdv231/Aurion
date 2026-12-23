@@ -19,12 +19,7 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
-    - type: Resource
-      resource:
-        name: memory
-        target:
-          type: Utilization
-          averageUtilization: 80
+  # Not on memory: the caches fill up and stay full, so pods would be added and never removed.
   behavior:
     scaleUp:
       stabilizationWindowSeconds: 60

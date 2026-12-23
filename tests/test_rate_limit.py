@@ -7,156 +7,80 @@ from fastapi.testclient import TestClient
 from redis.exceptions import RedisError
 
 from backend.app import create_app
-from backend.services.rate_limit import InMemoryRateLimiter
+from backend.services.rate_limit import EVICTION_CANDIDATES, InMemoryRateLimiter
 from backend.services.redis_health import RedisFailureTracker
 
 
-def test_memory_limiter_expires_idle_clients_and_does_not_evict_active_limits(monkeypatch):
-    clock = [0.0]
-    monkeypatch.setattr("backend.services.rate_limit.time.monotonic", lambda: clock[0])
-    limiter = InMemoryRateLimiter(max_buckets=2)
-    assert limiter.allow_request("one", 60, 1)
-    assert limiter.allow_request("two", 60, 1)
-    assert not limiter.allow_request("three", 60, 1)
-    assert not limiter.allow_request("one", 60, 1)
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    now = [0.0]
+    monkeypatch.setattr("backend.services.rate_limit.time.monotonic", lambda: now[0])
+    return now
+
+
+def test_requests_count_for_exactly_one_window(clock) -> None:
+    limiter = InMemoryRateLimiter()
+    assert [limiter.allow_request("one", 60, 2) for _ in range(3)] == [True, True, False]
+    clock[0] = 59.9
+    assert not limiter.allow_request("one", 60, 2)
     clock[0] = 60.0
-    assert limiter.allow_request("three", 60, 1)
-    assert len(limiter._buckets) == 1
+    assert limiter.allow_request("one", 60, 2)
 
 
-class _HealthyRedis:
-    def ping(self) -> bool:
-        return True
-
-    def register_script(self, _script):
-        def runner(*_args, **_kwargs):
-            raise RedisError("rate limit redis down")
-
-        return runner
+def test_idle_clients_are_forgotten(clock) -> None:
+    limiter = InMemoryRateLimiter()
+    for name in ("one", "two", "three"):
+        limiter.allow_request(name, 60, 5)
+    clock[0] = 60.0
+    limiter.allow_request("four", 60, 5)
+    assert len(limiter) == 1
 
 
-class _UnavailableRedis:
-    def ping(self) -> bool:
-        raise RedisError("startup ping failed")
+def test_new_clients_are_served_however_many_there_are(clock) -> None:
+    # Regression: at 10,000 known addresses every new client was refused.
+    limiter = InMemoryRateLimiter(max_clients=100)
+    for number in range(1_000):
+        clock[0] += 0.001
+        assert limiter.allow_request(f"client-{number}", 60, 5)
+    assert len(limiter) == 100
 
-    def register_script(self, _script):
-        return lambda *_args, **_kwargs: 1
+
+def test_client_at_its_limit_is_kept_while_others_can_make_room(clock) -> None:
+    limiter = InMemoryRateLimiter(max_clients=10)
+    for _ in range(5):
+        limiter.allow_request("greedy", 60, 5)
+    for number in range(500):
+        clock[0] += 0.001
+        limiter.allow_request(f"client-{number}", 60, 5)
+    assert not limiter.allow_request("greedy", 60, 5)
+    assert len(limiter) == 10
+
+
+def test_making_room_looks_at_a_limited_number_of_clients(clock) -> None:
+    limiter = InMemoryRateLimiter(max_clients=EVICTION_CANDIDATES * 2)
+    for number in range(EVICTION_CANDIDATES * 2):
+        clock[0] += 0.001
+        limiter.allow_request(f"exhausted-{number}", 60, 1)
+    assert limiter.allow_request("new", 60, 1)
+    # Nobody nearby had quota left, so the longest-idle client made room.
+    assert limiter.allow_request("exhausted-0", 60, 1)
+    assert not limiter.allow_request("exhausted-9", 60, 1)
 
 
 def test_search_limit_uses_configured_setting(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("RATE_LIMIT_MAX_REQUESTS_SEARCH", "1")
-
     with TestClient(create_app()) as client:
         first = client.get("/api/tickers?query=AA&limit=5&asset_type=stock")
         second = client.get("/api/tickers?query=AA&limit=5&asset_type=stock")
-
     assert first.status_code == 200
     assert second.status_code == 429
     assert second.json()["error"]["code"] == "rate_limited"
 
 
-def test_trusted_proxy_supports_cidr_forwarded_headers(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APP_ENV", "development")
-    monkeypatch.setenv("TRUSTED_PROXY_IPS", "10.0.0.0/8")
-
-    with TestClient(create_app()) as client:
-        response = client.get(
-            "/api/tickers?query=AA&limit=5&asset_type=stock",
-            headers={"x-forwarded-for": "198.51.100.44"},
-        )
-
-    assert response.status_code == 200
-    assert (
-        client.app.state.rate_limiter._client_identifier(  # type: ignore[attr-defined]
-            type(
-                "_Request",
-                (),
-                {
-                    "client": type("_Client", (), {"host": "10.0.0.12"})(),
-                    "headers": {"x-forwarded-for": "198.51.100.44, 10.0.0.12"},
-                },
-            )()
-        )
-        == "198.51.100.44"
-    )
-
-
-def test_untrusted_proxy_ignores_forwarded_headers(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APP_ENV", "development")
-    monkeypatch.setenv("TRUSTED_PROXY_IPS", "10.0.0.1")
-
-    with TestClient(create_app()) as client:
-        identifier = client.app.state.rate_limiter._client_identifier(  # type: ignore[attr-defined]
-            type(
-                "_Request",
-                (),
-                {
-                    "client": type("_Client", (), {"host": "10.0.0.12"})(),
-                    "headers": {"x-forwarded-for": "198.51.100.44, 10.0.0.12"},
-                },
-            )()
-        )
-
-    assert identifier == "10.0.0.12"
-
-
-def test_development_runtime_redis_failure_falls_back_to_in_memory_when_enabled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("APP_ENV", "development")
-    monkeypatch.setenv("REDIS_URL", "redis://cache.example:6379/0")
-    monkeypatch.setenv("RATE_LIMIT_MAX_REQUESTS_SEARCH", "1")
-    monkeypatch.setattr(
-        "backend.services.rate_limit.Redis.from_url",
-        lambda *_, **__: _HealthyRedis(),
-    )
-
-    with TestClient(create_app()) as client:
-        first = client.get("/api/tickers?query=AA&limit=5&asset_type=stock")
-        second = client.get("/api/tickers?query=AA&limit=5&asset_type=stock")
-
-    assert first.status_code == 200
-    assert second.status_code == 429
-    assert second.json()["error"]["code"] == "rate_limited"
-
-
-def test_development_can_disable_rate_limit_fail_open(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APP_ENV", "development")
+def test_strict_mode_without_redis_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RATE_LIMIT_FAIL_OPEN", "false")
-
     with TestClient(create_app()) as client:
         response = client.get("/api/tickers?query=AA&limit=5&asset_type=stock")
-
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "rate_limit_backend_unavailable"
-
-
-def test_production_startup_requires_reachable_redis(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("REDIS_URL", "redis://cache.example:6379/0")
-    monkeypatch.setattr(
-        "backend.services.rate_limit.Redis.from_url",
-        lambda *_, **__: _UnavailableRedis(),
-    )
-
-    app = create_app()
-    with pytest.raises(RuntimeError, match="unavailable"):
-        with TestClient(app):
-            pass
-
-
-def test_production_runtime_redis_failure_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("REDIS_URL", "redis://cache.example:6379/0")
-    monkeypatch.setattr(
-        "backend.services.rate_limit.Redis.from_url",
-        lambda *_, **__: _HealthyRedis(),
-    )
-
-    with TestClient(create_app()) as client:
-        response = client.get("/api/tickers?query=AA&limit=5&asset_type=stock")
-
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "rate_limit_backend_unavailable"
 

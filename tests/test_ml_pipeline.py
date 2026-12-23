@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -227,3 +228,18 @@ def test_narrative_counts_periods_and_names_the_right_kind_of_day() -> None:
     assert f"Of the {len(result.stretches)} stretches" in stock
     assert f"{higher} ended higher 10 trading days later" in stock
     assert "trading days" not in tell_similar_periods(result, 10, "crypto")
+
+
+@pytest.mark.parametrize(
+    ("mean_return", "sentence"),
+    [
+        (0.0004, "On average they ended about where they started, "),
+        (-0.0004, "On average they ended about where they started, "),
+        (0.0006, "On average they gained 0.1%, "),
+        (-0.012, "On average they lost 1.2%, "),
+    ],
+)
+def test_narrative_never_speaks_of_a_gain_or_loss_of_nothing(mean_return, sentence) -> None:
+    close, ohlcv = _prices()
+    result = find_similar_stretches(build_feature_table(close, ohlcv), 10)
+    assert sentence in tell_similar_periods(replace(result, mean_return=mean_return), 10, "stock")

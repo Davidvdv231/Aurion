@@ -7,9 +7,12 @@ metadata:
     app: aurion-api
   annotations:
     # Adjust for your ingress controller (nginx, traefik, etc.)
-    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
-    nginx.ingress.kubernetes.io/rate-limit: "30"
-    nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+    nginx.ingress.kubernetes.io/proxy-body-size: "16k"
+    # Per client address, and only against floods: opening the app loads about a hundred small
+    # files at once. The app itself limits forecasts and searches.
+    nginx.ingress.kubernetes.io/limit-rps: "30"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "10"
+    nginx.ingress.kubernetes.io/limit-connections: "150"
 spec:
   ingressClassName: nginx
   rules:

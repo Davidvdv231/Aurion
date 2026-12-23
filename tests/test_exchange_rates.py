@@ -7,21 +7,14 @@ import pandas as pd
 import pytest
 
 from backend.services.exchange_rates import (
+    RememberedRate,
     _rate_cache,
-    _set_cached_rate,
-    convert_price,
+    _remember,
     try_get_exchange_rate,
 )
 from backend.services.yahoo import DailyBars
 
 FakeForex = Callable[[dict[str, float | Exception]], list[str]]
-
-
-@pytest.fixture(autouse=True)
-def _clear_cache():
-    _rate_cache.clear()
-    yield
-    _rate_cache.clear()
 
 
 @pytest.fixture
@@ -50,10 +43,10 @@ def forex(monkeypatch: pytest.MonkeyPatch) -> FakeForex:
 
 
 @pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan"), 0.0, -1.0])
-def test_invalid_rates_are_never_cached(forex: FakeForex, value: float) -> None:
+def test_invalid_rates_are_never_used(forex: FakeForex, value: float) -> None:
     forex({"USDEUR=X": value})
     assert try_get_exchange_rate("USD", "EUR") is None
-    assert not _rate_cache
+    assert _rate_cache["USD_EUR"].rate is None
 
 
 def test_same_currency_needs_no_lookup(forex: FakeForex) -> None:
@@ -77,14 +70,14 @@ def test_currencies_outside_the_display_list_still_convert(forex: FakeForex) -> 
 
 
 def test_expired_rate_is_fetched_again(forex: FakeForex) -> None:
-    _rate_cache["USD_CHF"] = (0.88, time.monotonic() - 7200)
+    _rate_cache["USD_CHF"] = RememberedRate(0.88, time.monotonic() - 7200)
     forex({"USDCHF=X": 0.89})
     assert try_get_exchange_rate("USD", "CHF") == pytest.approx(0.89)
 
 
 def test_cached_rate_is_used_while_fresh(forex: FakeForex) -> None:
     requested = forex({})
-    _set_cached_rate("USD", "JPY", 149.5)
+    _remember("USD", "JPY", 149.5)
     assert try_get_exchange_rate("USD", "JPY") == pytest.approx(149.5)
     assert requested == []
 
@@ -118,6 +111,24 @@ def test_weekend_gap_uses_the_last_real_quote(monkeypatch: pytest.MonkeyPatch) -
     assert try_get_exchange_rate("EUR", "USD") == pytest.approx(1.10)
 
 
-def test_convert_price() -> None:
-    assert convert_price(100.0, 0.92) == pytest.approx(92.0)
-    assert convert_price(None, 0.92) is None
+@pytest.mark.parametrize("answer", [None, ConnectionError("offline")])
+def test_failure_is_remembered_for_a_minute(
+    forex: FakeForex, monkeypatch: pytest.MonkeyPatch, answer: float | Exception | None
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("backend.services.exchange_rates.time.monotonic", lambda: clock[0])
+    rates = {} if answer is None else {"USDEUR=X": answer}
+    requested = forex(rates)
+    for _ in range(5):
+        assert try_get_exchange_rate("USD", "EUR") is None
+    assert requested == ["USDEUR=X"]
+    rates["USDEUR=X"] = 0.92
+    clock[0] += 60
+    assert try_get_exchange_rate("USD", "EUR") == pytest.approx(0.92)
+
+
+def test_provider_that_is_down_is_asked_once(forex: FakeForex) -> None:
+    # Regression: the two dollar pairs were tried as well, so one request waited three timeouts.
+    requested = forex({"SEKPLN=X": ConnectionError("offline"), "SEKUSD=X": 0.1, "USDPLN=X": 4.0})
+    assert try_get_exchange_rate("SEK", "PLN") is None
+    assert requested == ["SEKPLN=X"]

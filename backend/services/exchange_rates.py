@@ -6,6 +6,7 @@ import logging
 import math
 import time
 from threading import Lock
+from typing import NamedTuple
 
 import pandas as pd
 
@@ -14,10 +15,29 @@ from backend.services.yahoo import fetch_daily_bars
 _logger = logging.getLogger("stock_predictor.exchange_rates")
 
 CACHE_TTL_SECONDS = 3600
+# Long enough that a provider in trouble is not asked by every request, short enough that
+# conversion returns soon after it recovers.
+FAILURE_TTL_SECONDS = 60
 LOOKUP_TIMEOUT_SECONDS = 5
 PIVOT_CURRENCY = "USD"
 
-_rate_cache: dict[str, tuple[float, float]] = {}  # "GBP_USD" -> (rate, monotonic timestamp)
+
+class RememberedRate(NamedTuple):
+    # None: the lookup failed a moment ago.
+    rate: float | None
+    stored_at: float
+
+    @property
+    def is_current(self) -> bool:
+        lifetime = FAILURE_TTL_SECONDS if self.rate is None else CACHE_TTL_SECONDS
+        return time.monotonic() - self.stored_at < lifetime
+
+
+class _ProviderFailed(Exception):
+    """The provider did not answer, which says nothing about the currencies."""
+
+
+_rate_cache: dict[str, RememberedRate] = {}  # "GBP_USD" -> what the last lookup gave
 _rate_lock = Lock()
 
 
@@ -32,35 +52,46 @@ def _latest_rate(frame: pd.DataFrame) -> float | None:
     return value if math.isfinite(value) and value > 0 else None
 
 
-def _get_cached_rate(from_currency: str, to_currency: str) -> float | None:
+def remembered_rate(from_currency: str, to_currency: str) -> RememberedRate | None:
+    """What a recent lookup gave, or None when it is time to ask again. Never waits."""
     with _rate_lock:
-        entry = _rate_cache.get(f"{from_currency}_{to_currency}")
-    if entry is None:
-        return None
-    rate, stored_at = entry
-    return rate if time.monotonic() - stored_at < CACHE_TTL_SECONDS else None
+        entry = _rate_cache.get(f"{from_currency.upper()}_{to_currency.upper()}")
+    return entry if entry is not None and entry.is_current else None
 
 
-def _set_cached_rate(from_currency: str, to_currency: str, rate: float) -> None:
+def _remember(from_currency: str, to_currency: str, rate: float | None) -> None:
     with _rate_lock:
-        _rate_cache[f"{from_currency}_{to_currency}"] = (rate, time.monotonic())
+        _rate_cache[f"{from_currency}_{to_currency}"] = RememberedRate(rate, time.monotonic())
 
 
 def _fetch_pair(from_currency: str, to_currency: str) -> float | None:
     symbol = f"{from_currency}{to_currency}=X"
     try:
-        rate = _latest_rate(
-            fetch_daily_bars(symbol, period="5d", timeout=LOOKUP_TIMEOUT_SECONDS).frame
-        )
+        bars = fetch_daily_bars(symbol, period="5d", timeout=LOOKUP_TIMEOUT_SECONDS)
     except Exception as exc:
         _logger.warning(
             "exchange_rate.fetch_failed",
             extra={"source": symbol, "detail": str(exc)[:100]},
         )
-        return None
+        raise _ProviderFailed(symbol) from exc
+    rate = _latest_rate(bars.frame)
     if rate is not None:
         _logger.info("exchange_rate.fetched", extra={"source": symbol, "rate": rate})
     return rate
+
+
+def _look_up(source: str, target: str) -> float | None:
+    direct = _fetch_pair(source, target)
+    if direct is not None or PIVOT_CURRENCY in (source, target):
+        return direct
+    # Yahoo has no such pair. Both legs must succeed: a missing leg would give a structurally
+    # wrong cross rate.
+    to_pivot = try_get_exchange_rate(source, PIVOT_CURRENCY)
+    from_pivot = try_get_exchange_rate(PIVOT_CURRENCY, target) if to_pivot else None
+    if not to_pivot or not from_pivot:
+        return None
+    rate = to_pivot * from_pivot
+    return rate if math.isfinite(rate) and rate > 0 else None
 
 
 def try_get_exchange_rate(from_currency: str, to_currency: str) -> float | None:
@@ -72,22 +103,13 @@ def try_get_exchange_rate(from_currency: str, to_currency: str) -> float | None:
     source, target = from_currency.upper(), to_currency.upper()
     if source == target:
         return 1.0
-
-    cached = _get_cached_rate(source, target)
-    if cached is not None:
-        return cached
-
-    rate = _fetch_pair(source, target)
-    if rate is None and PIVOT_CURRENCY not in (source, target):
-        # Both legs must succeed: a missing leg would give a structurally wrong cross rate.
-        to_pivot = try_get_exchange_rate(source, PIVOT_CURRENCY)
-        from_pivot = try_get_exchange_rate(PIVOT_CURRENCY, target) if to_pivot else None
-        rate = to_pivot * from_pivot if to_pivot and from_pivot else None
-    if rate is None or not math.isfinite(rate) or rate <= 0:
-        return None
-    _set_cached_rate(source, target, rate)
+    known = remembered_rate(source, target)
+    if known is not None:
+        return known.rate
+    try:
+        rate = _look_up(source, target)
+    except _ProviderFailed:
+        # A provider that is down fails for the two dollar pairs as well, after two more timeouts.
+        rate = None
+    _remember(source, target, rate)
     return rate
-
-
-def convert_price(price: float | None, rate: float) -> float | None:
-    return None if price is None else price * rate

@@ -1,11 +1,37 @@
+"""Settings, read from the environment once.
+
+A value that cannot be used is ignored in favour of the default and its variable is listed in
+`Settings.unusable`. backend/startup_checks.py decides what happens next.
+"""
+
 from __future__ import annotations
 
+import ipaddress
+import math
 import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+PRODUCTION_NAMES = frozenset({"prod", "production"})
+OTHER_ENVIRONMENTS = frozenset({"development", "dev", "local", "test", "testing", "staging"})
+DEFAULT_CORS_ORIGINS = ("http://127.0.0.1:8000", "http://localhost:8000")
+REDIS_SCHEMES = frozenset({"redis", "rediss", "unix"})
+TRUE_WORDS = frozenset({"1", "true", "yes", "on"})
+FALSE_WORDS = frozenset({"0", "false", "no", "off"})
+
+
+def _dotenv_value(raw: str) -> str:
+    value = raw.strip()
+    # A line such as `REDIS_URL=   # e.g. redis://...` has no value, only a comment.
+    if value.startswith("#"):
+        return ""
+    if value and value[0] == value[-1] and value[0] in {'"', "'"}:
+        return value[1:-1]
+    return value.split(" #", 1)[0].rstrip()
 
 
 def _load_local_env() -> None:
@@ -13,77 +39,121 @@ def _load_local_env() -> None:
     if not env_path.is_file():
         return
 
-    preexisting_keys = set(os.environ.keys())
-
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-
-        if line.startswith("export "):
-            line = line[7:].strip()
-
-        if "=" not in line:
-            continue
-
-        key, value = line.split("=", 1)
+    preexisting_keys = set(os.environ)
+    # "utf-8-sig" drops the invisible mark that Notepad puts before the first name.
+    for raw_line in env_path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw_line.strip().removeprefix("export ").strip()
+        key, separator, value = line.partition("=")
         key = key.strip()
-        if not key or key in preexisting_keys:
+        if not separator or not key or key.startswith("#") or key in preexisting_keys:
             continue
-
-        value = value.strip()
-        if value and value[0] == value[-1] and value[0] in {'"', "'"}:
-            value = value[1:-1]
-        elif " #" in value:
-            value = value.split(" #", 1)[0].rstrip()
-
-        os.environ[key] = value
+        os.environ[key] = _dotenv_value(value)
 
 
-def _int_env(name: str, default: int, minimum: int = 0) -> int:
-    raw = os.getenv(name)
-    if raw is None:
-        return max(minimum, default)
+def _origin(text: str) -> str | None:
+    """An origin the way browsers send it, or None when it is not one."""
+    if text == "*":
+        return text
+    parts = urlsplit(text.rstrip("/"))
+    if not parts.scheme or not parts.netloc or parts.path or parts.query or parts.fragment:
+        return None
+    return f"{parts.scheme}://{parts.netloc}".lower()
 
+
+def _proxy(text: str) -> str | None:
     try:
-        value = int(raw)
+        ipaddress.ip_network(text, strict=False)
     except ValueError:
-        return max(minimum, default)
+        return None
+    return text
 
-    return max(minimum, value)
 
-
-def _float_env(name: str, default: float, minimum: float = 0.0) -> float:
-    raw = os.getenv(name)
-    if raw is None:
-        return max(minimum, default)
-
+def _is_redis_url(text: str) -> bool:
     try:
-        value = float(raw)
+        parts = urlsplit(text)
+        usable_port = parts.port is None or parts.port > 0
     except ValueError:
-        return max(minimum, default)
+        return False
+    return parts.scheme in REDIS_SCHEMES and bool(parts.hostname or parts.path) and usable_port
 
-    return max(minimum, value)
 
+class _Environment:
+    """Reads variables and keeps the names of those that held something unusable."""
 
-def _bool_env(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
+    def __init__(self) -> None:
+        self._unusable: dict[str, None] = {}
+
+    @property
+    def unusable(self) -> tuple[str, ...]:
+        return tuple(self._unusable)
+
+    def reject(self, name: str) -> None:
+        self._unusable[name] = None
+
+    @staticmethod
+    def text(name: str, default: str = "") -> str:
+        return os.getenv(name, "").strip() or default
+
+    def number(
+        self, name: str, default: float, minimum: float = 0.0, maximum: float = math.inf
+    ) -> float:
+        raw = self.text(name)
+        if not raw:
+            return default
+        try:
+            value = float(raw)
+        except ValueError:
+            value = math.nan
+        if math.isfinite(value) and minimum <= value <= maximum:
+            return value
+        self.reject(name)
         return default
 
-    normalized = raw.strip().lower()
-    if normalized in {"1", "true", "yes", "on"}:
-        return True
-    if normalized in {"0", "false", "no", "off"}:
-        return False
-    return default
+    def whole(self, name: str, default: int, minimum: int = 0) -> int:
+        raw = self.text(name)
+        if not raw:
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            value = minimum - 1
+        if value >= minimum:
+            return value
+        self.reject(name)
+        return default
 
+    def boolean(self, name: str, default: bool) -> bool:
+        word = self.text(name).lower()
+        if word in TRUE_WORDS:
+            return True
+        if word in FALSE_WORDS:
+            return False
+        if word:
+            self.reject(name)
+        return default
 
-def _csv_env(name: str) -> tuple[str, ...]:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return ()
-    return tuple(part.strip() for part in raw.split(",") if part.strip())
+    def many(self, name: str, read) -> tuple[str, ...]:
+        """The usable parts of a comma-separated list."""
+        parts = [part.strip() for part in self.text(name).split(",") if part.strip()]
+        usable = [value for value in map(read, parts) if value is not None]
+        if len(usable) < len(parts):
+            self.reject(name)
+        return tuple(usable)
+
+    def redis_url(self, name: str) -> str:
+        url = self.text(name)
+        if not url or _is_redis_url(url):
+            return url
+        self.reject(name)
+        return ""
+
+    def app_env(self) -> str:
+        name = self.text("APP_ENV", "development")
+        if name.lower() in PRODUCTION_NAMES | OTHER_ENVIRONMENTS:
+            return name
+        # A typo such as "prodution" must not switch the production safeguards off.
+        self.reject("APP_ENV")
+        return "production"
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +174,8 @@ class Settings:
     rate_limit_max_requests_predict: int  # canonical name (defaults to legacy value)
     rate_limit_max_requests_search: int
     rate_limit_max_requests_quotes: int
+    # Whether each process counts for itself while Redis is away, instead of answering 503.
+    # Read `rate_limits_need_redis` instead: production never does.
     rate_limit_fail_open: bool
     redis_url: str
     redis_prefix: str
@@ -113,61 +185,65 @@ class Settings:
     ml_min_directional_accuracy: float
     ml_max_mape_vs_baseline: float
     metrics_token: str
-
-    @property
-    def use_trusted_proxy_headers(self) -> bool:
-        return bool(self.trusted_proxy_ips)
+    # Calculations are mostly Python, which runs one thread at a time. More threads give no more
+    # answers per second; they only make all of them late together.
+    compute_max_workers: int = 2
+    memory_cache_max_mb: int = 32
+    # Empty: rate limits share REDIS_URL with the cache.
+    rate_limit_redis_url: str = ""
+    # Variables that held something unusable, so the default applies instead.
+    unusable: tuple[str, ...] = ()
 
     @property
     def is_production(self) -> bool:
-        return self.app_env.lower() in {"prod", "production"}
+        return self.app_env.lower() in PRODUCTION_NAMES
+
+    @property
+    def rate_limits_need_redis(self) -> bool:
+        """Whether requests are refused while the shared counters are out of reach."""
+        return self.is_production or not self.rate_limit_fail_open
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     _load_local_env()
-    app_env = os.getenv("APP_ENV", "development").strip() or "development"
-
-    cors_origins = _csv_env("CORS_ALLOW_ORIGINS")
-    if not cors_origins:
-        cors_origins = (
-            "http://127.0.0.1:8000",
-            "http://localhost:8000",
-        )
-
-    return Settings(
-        app_env=app_env,
+    env = _Environment()
+    legacy_limit = env.whole("RATE_LIMIT_MAX_REQUESTS_STAT", 30)
+    settings = Settings(
+        app_env=env.app_env(),
         app_title="Aurion - Market Intelligence API",
         version="0.6.0",
-        cors_allow_origins=cors_origins,
-        top_cache_ttl_seconds=_int_env("TOP_CACHE_TTL_SECONDS", 15 * 60, minimum=30),
-        history_cache_ttl_seconds=_int_env("HISTORY_CACHE_TTL_SECONDS", 5 * 60, minimum=30),
-        blocking_task_timeout_seconds=_float_env(
-            "BLOCKING_TASK_TIMEOUT_SECONDS", 15.0, minimum=1.0
+        cors_allow_origins=env.many("CORS_ALLOW_ORIGINS", _origin) or DEFAULT_CORS_ORIGINS,
+        top_cache_ttl_seconds=env.whole("TOP_CACHE_TTL_SECONDS", 15 * 60, minimum=30),
+        history_cache_ttl_seconds=env.whole("HISTORY_CACHE_TTL_SECONDS", 5 * 60, minimum=30),
+        blocking_task_timeout_seconds=env.number(
+            "BLOCKING_TASK_TIMEOUT_SECONDS", 15.0, minimum=1.0, maximum=300.0
         ),
-        top_assets_timeout_seconds=_float_env("TOP_ASSETS_TIMEOUT_SECONDS", 8.0, minimum=1.0),
-        executor_max_workers=_int_env("EXECUTOR_MAX_WORKERS", 8, minimum=1),
-        memory_cache_max_items=_int_env("MEMORY_CACHE_MAX_ITEMS", 512, minimum=32),
-        memory_cache_sweep_batch_size=_int_env("MEMORY_CACHE_SWEEP_BATCH_SIZE", 64, minimum=1),
-        rate_limit_window_seconds=_int_env("RATE_LIMIT_WINDOW_SECONDS", 60, minimum=1),
-        rate_limit_max_requests_stat=_int_env("RATE_LIMIT_MAX_REQUESTS_STAT", 30, minimum=0),
-        rate_limit_max_requests_predict=_int_env(
-            "RATE_LIMIT_MAX_REQUESTS_PREDICT",
-            _int_env("RATE_LIMIT_MAX_REQUESTS_STAT", 30, minimum=0),
-            minimum=0,
+        top_assets_timeout_seconds=env.number(
+            "TOP_ASSETS_TIMEOUT_SECONDS", 8.0, minimum=1.0, maximum=300.0
         ),
-        rate_limit_max_requests_search=_int_env("RATE_LIMIT_MAX_REQUESTS_SEARCH", 60, minimum=0),
-        rate_limit_max_requests_quotes=_int_env("RATE_LIMIT_MAX_REQUESTS_QUOTES", 30, minimum=0),
-        rate_limit_fail_open=_bool_env(
-            "RATE_LIMIT_FAIL_OPEN",
-            default=app_env.lower() not in {"prod", "production"},
+        executor_max_workers=env.whole("EXECUTOR_MAX_WORKERS", 8, minimum=1),
+        compute_max_workers=env.whole("COMPUTE_MAX_WORKERS", 2, minimum=1),
+        memory_cache_max_items=env.whole("MEMORY_CACHE_MAX_ITEMS", 512, minimum=32),
+        memory_cache_max_mb=env.whole("MEMORY_CACHE_MAX_MB", 32, minimum=1),
+        memory_cache_sweep_batch_size=env.whole("MEMORY_CACHE_SWEEP_BATCH_SIZE", 64, minimum=1),
+        rate_limit_window_seconds=env.whole("RATE_LIMIT_WINDOW_SECONDS", 60, minimum=1),
+        rate_limit_max_requests_stat=legacy_limit,
+        rate_limit_max_requests_predict=env.whole("RATE_LIMIT_MAX_REQUESTS_PREDICT", legacy_limit),
+        rate_limit_max_requests_search=env.whole("RATE_LIMIT_MAX_REQUESTS_SEARCH", 60),
+        rate_limit_max_requests_quotes=env.whole("RATE_LIMIT_MAX_REQUESTS_QUOTES", 30),
+        rate_limit_fail_open=env.boolean("RATE_LIMIT_FAIL_OPEN", default=True),
+        redis_url=env.redis_url("REDIS_URL"),
+        rate_limit_redis_url=env.redis_url("RATE_LIMIT_REDIS_URL"),
+        redis_prefix=env.text("REDIS_PREFIX", "stock-predictor"),
+        redis_socket_timeout_seconds=env.number(
+            "REDIS_SOCKET_TIMEOUT_SECONDS", 0.5, minimum=0.05, maximum=10.0
         ),
-        redis_url=os.getenv("REDIS_URL", "").strip(),
-        redis_prefix=os.getenv("REDIS_PREFIX", "stock-predictor").strip() or "stock-predictor",
-        redis_socket_timeout_seconds=_float_env("REDIS_SOCKET_TIMEOUT_SECONDS", 1.0, minimum=0.1),
-        trusted_proxy_ips=_csv_env("TRUSTED_PROXY_IPS"),
-        ml_min_validation_windows=_int_env("ML_MIN_VALIDATION_WINDOWS", 3, minimum=1),
-        ml_min_directional_accuracy=_float_env("ML_MIN_DIRECTIONAL_ACCURACY", 0.45, minimum=0.0),
-        ml_max_mape_vs_baseline=_float_env("ML_MAX_MAPE_VS_BASELINE", 1.0, minimum=0.0),
-        metrics_token=os.getenv("METRICS_TOKEN", "").strip(),
+        trusted_proxy_ips=env.many("TRUSTED_PROXY_IPS", _proxy),
+        ml_min_validation_windows=env.whole("ML_MIN_VALIDATION_WINDOWS", 3, minimum=1),
+        ml_min_directional_accuracy=env.number("ML_MIN_DIRECTIONAL_ACCURACY", 0.45, maximum=1.0),
+        ml_max_mape_vs_baseline=env.number("ML_MAX_MAPE_VS_BASELINE", 1.0),
+        metrics_token=env.text("METRICS_TOKEN"),
+        unusable=env.unusable,
     )
+    return settings

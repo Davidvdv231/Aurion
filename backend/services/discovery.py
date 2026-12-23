@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
 from typing import Any
 from urllib.request import Request as UrlRequest
 from urllib.request import urlopen
 
+from pydantic import ValidationError
+
 from backend.config import Settings
+from backend.models import TickerItem
 from backend.services.cache import CacheBackend
 from backend.ticker_catalog import AssetType, get_ticker_metadata, top_catalog_tickers
 
@@ -22,6 +26,26 @@ TRENDING_REGIONS = ("US", "NL", "BE")
 MAX_ITEMS = 25
 # Keep a catalog-only answer briefly, so live suggestions return soon after an outage.
 FALLBACK_TTL_SECONDS = 60
+MAX_SYMBOL_LENGTH = 20
+# A real answer is about 20 kB. Without limits a broken or hostile one could fill the memory, or
+# keep a thread busy for hours by sending one byte at a time.
+MAX_ANSWER_BYTES = 1_000_000
+MAX_ANSWER_SECONDS = 8.0
+READ_SIZE = 64 * 1024
+
+
+def _fetch_json(url: str, timeout: float) -> Any:
+    request = UrlRequest(url, headers={"User-Agent": "stock-crypto-predictor/0.5"})
+    give_up_at = time.monotonic() + MAX_ANSWER_SECONDS
+    answer = b""
+    with urlopen(request, timeout=timeout) as response:
+        while chunk := response.read1(READ_SIZE):
+            answer += chunk
+            if len(answer) > MAX_ANSWER_BYTES:
+                raise ValueError("The answer is too large.")
+            if time.monotonic() > give_up_at:
+                raise TimeoutError("The answer took too long to arrive.")
+    return json.loads(answer)
 
 
 def _is_share(symbol: str) -> bool:
@@ -29,7 +53,8 @@ def _is_share(symbol: str) -> bool:
     is_coin = (
         symbol.endswith("-USD") or get_ticker_metadata(symbol, asset_type="crypto") is not None
     )
-    return bool(symbol) and "^" not in symbol and "=" not in symbol and not is_coin
+    fits = 0 < len(symbol) <= MAX_SYMBOL_LENGTH
+    return fits and "^" not in symbol and "=" not in symbol and not is_coin
 
 
 def _fetch_yahoo_trending(region: str = "US", count: int = 20) -> list[str]:
@@ -37,11 +62,8 @@ def _fetch_yahoo_trending(region: str = "US", count: int = 20) -> list[str]:
         f"https://query2.finance.yahoo.com/v1/finance/trending/{region}"
         f"?count={count}&lang=en-US&region={region}"
     )
-    request = UrlRequest(url, headers={"User-Agent": "stock-crypto-predictor/0.5"})
-
     try:
-        with urlopen(request, timeout=6) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+        payload = _fetch_json(url, timeout=6)
     except PROVIDER_FAILURES as exc:
         logger.warning("Yahoo trending fetch failed for region=%s: %s", region, exc)
         return []
@@ -69,11 +91,8 @@ def _fetch_coingecko_top(count: int = 20) -> list[dict]:
         "https://api.coingecko.com/api/v3/coins/markets"
         f"?vs_currency=usd&order=market_cap_desc&per_page={count}&page=1&sparkline=false"
     )
-    request = UrlRequest(url, headers={"User-Agent": "stock-crypto-predictor/0.5"})
-
     try:
-        with urlopen(request, timeout=8) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+        payload = _fetch_json(url, timeout=8)
     except PROVIDER_FAILURES as exc:
         logger.warning("CoinGecko top assets fetch failed: %s", exc)
         return []
@@ -138,6 +157,19 @@ def _live_items(asset_type: AssetType) -> tuple[dict[str, dict[str, Any]], str]:
     return {symbol: _placeholder(symbol, "stock") for symbol in symbols}, "live_yahoo"
 
 
+def _usable_items(cached: object) -> list[dict[str, Any]]:
+    items = cached.get("items") if isinstance(cached, dict) else None
+    if not isinstance(items, list):
+        return []
+    try:
+        for item in items:
+            TickerItem.model_validate(item)
+    except ValidationError:
+        logger.warning("Ignoring unusable suggestions in the cache")
+        return []
+    return items
+
+
 def resolve_top_assets(
     limit: int,
     asset_type: AssetType,
@@ -146,9 +178,9 @@ def resolve_top_assets(
 ) -> tuple[list[dict[str, Any]], str]:
     cache_key = f"top-assets:{asset_type}"
     cached = cache_backend.get_json(cache_key)
-    if isinstance(cached, dict) and isinstance(cached.get("items"), list):
-        if len(cached["items"]) >= limit:
-            return cached["items"][:limit], f"cache:{cached.get('source', 'unknown')}"
+    known = _usable_items(cached)
+    if isinstance(cached, dict) and len(known) >= limit:
+        return known[:limit], f"cache:{cached.get('source', 'unknown')}"
 
     live, live_source = _live_items(asset_type)
     catalog = [row["symbol"] for row in top_catalog_tickers(limit=MAX_ITEMS, asset_type=asset_type)]

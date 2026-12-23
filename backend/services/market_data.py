@@ -46,8 +46,12 @@ MARKET_SUFFIXES = (".AS", ".BR", ".PA", ".DE", ".L", ".MI", ".MC", ".SW", ".TO",
 # Written BRK.B by brokers and news sites, BRK-B by Yahoo. No exchange uses these as a suffix.
 CLASS_SHARE = re.compile(r"[A-Z]{1,5}\.[A-C]")
 # Bump when the meaning of cached prices changes, so an upgrade never reads the old kind.
-HISTORY_CACHE_VERSION = 3
-UNKNOWN_SYMBOL_TTL_SECONDS = 300
+HISTORY_CACHE_VERSION = 4
+# How long a refusal is remembered: an unknown symbol, or a coin asked for as a stock.
+REFUSAL_TTL_SECONDS = 300
+CRYPTO_INSTRUMENT = "CRYPTOCURRENCY"
+# How Yahoo writes coins. Only used when it does not say what a symbol is.
+COIN_PAIR = re.compile(r"[A-Z0-9]+-(USD|EUR|GBP|JPY|CAD|AUD|CHF|KRW|INR|BTC|ETH)")
 MIN_HISTORY_ROWS = 60
 # Beyond this the share has most likely been delisted, and "the next 30 days" are in the past.
 MAX_DAYS_WITHOUT_PRICES = 30
@@ -297,6 +301,37 @@ def _raise_not_found(asset_type: AssetType) -> NoReturn:
     )
 
 
+def _is_coin(symbol: str, bars: DailyBars) -> bool:
+    if bars.instrument_type:
+        return bars.instrument_type.upper() == CRYPTO_INSTRUMENT
+    return COIN_PAIR.fullmatch(symbol) is not None
+
+
+def _raise_wrong_type(symbol: str, right_type: AssetType) -> NoReturn:
+    advice = (
+        "is a cryptocurrency, not a stock. Search for it under crypto."
+        if right_type == "crypto"
+        else "is not a cryptocurrency. Search for it under stocks."
+    )
+    raise ServiceError(
+        status_code=400,
+        code="wrong_asset_type",
+        message=f"{symbol} {advice}",
+        provider=PROVIDER,
+        details={"asset_type": right_type},
+    )
+
+
+def _raise_remembered(refusal: object, asset_type: AssetType) -> None:
+    """Repeat an earlier refusal without asking the provider again."""
+    if not isinstance(refusal, dict):
+        return
+    symbol = refusal.get("belongs_to_other_type")
+    if isinstance(symbol, str):
+        _raise_wrong_type(symbol, "stock" if asset_type == "crypto" else "crypto")
+    _raise_not_found(asset_type)
+
+
 def _download_bars(
     candidates: list[str], asset_type: AssetType, settings: Settings
 ) -> tuple[str, DailyBars] | None:
@@ -360,15 +395,15 @@ def read_cached_prices(
 ) -> MarketSeries | None:
     """The stored history, or None when it has to be downloaded.
 
-    Raises when a recent lookup already showed that the symbol is unknown or no longer trades.
+    Raises when a recent lookup already showed that the symbol is unknown, of the other type, or no
+    longer trades.
     """
     key = _history_key(candidate_symbols(symbol, asset_type), asset_type)
     cached = _read_cached_history(cache_backend, key, asset_type)
     if cached is not None:
         _require_recent_prices(cached)
         return cached
-    if cache_backend.get_json(f"unknown:{key}"):
-        _raise_not_found(asset_type)
+    _raise_remembered(cache_backend.get_json(f"refused:{key}"), asset_type)
     return None
 
 
@@ -386,10 +421,17 @@ def fetch_close_prices(
     key = _history_key(candidates, asset_type)
     found = _download_bars(candidates, asset_type, settings)
     if found is None:
-        cache_backend.set_json(f"unknown:{key}", True, UNKNOWN_SYMBOL_TTL_SECONDS)
+        cache_backend.set_json(f"refused:{key}", {}, REFUSAL_TTL_SECONDS)
         _raise_not_found(asset_type)
 
     resolved_symbol, bars = found
+    found_type: AssetType = "crypto" if _is_coin(resolved_symbol, bars) else "stock"
+    if found_type != asset_type:
+        # Coins trade every day and shares do not, so the dates and the range would be wrong.
+        cache_backend.set_json(
+            f"refused:{key}", {"belongs_to_other_type": resolved_symbol}, REFUSAL_TTL_SECONDS
+        )
+        _raise_wrong_type(resolved_symbol, found_type)
     unit, unit_warning = _resolve_quote_unit(resolved_symbol, asset_type, bars.quote_currency)
     if unit is None:
         # Showing a price in a guessed currency is worse than showing none.

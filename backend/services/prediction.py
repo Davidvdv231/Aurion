@@ -35,12 +35,11 @@ from backend.services.assessment import (
     too_little_history,
 )
 from backend.services.conditions import measure_conditions
-from backend.services.context import ServiceContext, load_history
+from backend.services.context import ServiceContext, calculate, load_history, measured
 from backend.services.currency_view import in_currency, without_conversion
 from backend.services.explanation import describe_drivers, describe_similar_periods
 from backend.services.market_data import normalize_symbol_input
 from backend.services.market_series import MarketSeries
-from backend.services.metrics import PredictionMetrics
 from backend.services.range_forecast import (
     RangeBacktest,
     RangeForecast,
@@ -164,17 +163,9 @@ async def _run_range(
     series: MarketSeries, payload: PredictRequest, context: ServiceContext
 ) -> _RangeResult:
     try:
-        return await context.compute_runner.run(
-            partial(_compute_range, series, payload.horizon, payload.asset_type),
-            timeout_seconds=context.settings.blocking_task_timeout_seconds,
+        return await calculate(
+            partial(_compute_range, series, payload.horizon, payload.asset_type), context
         )
-    except asyncio.TimeoutError as exc:
-        raise ServiceError(
-            status_code=504,
-            code="forecast_timeout",
-            message="Forecast calculation timed out.",
-            retryable=True,
-        ) from exc
     except ValueError as exc:
         raise ServiceError(
             status_code=502,
@@ -193,16 +184,17 @@ async def _run_similar(
     """The similar periods, or why there are none. The range never depends on them."""
 
     async def compare() -> _SimilarResult:
-        return await context.compute_runner.run(
-            partial(_compute_similar, series, payload.horizon, payload.asset_type),
-            timeout_seconds=context.settings.blocking_task_timeout_seconds,
+        return await context.compute_runner.run_to_end(
+            partial(_compute_similar, series, payload.horizon, payload.asset_type), long=True
         )
 
     key = ("similar", payload.asset_type, series.resolved_symbol, series.as_of, payload.horizon)
     failure: Degradation
     error: BaseException
     try:
-        return await context.single_flight.run(key, compare)
+        return await context.single_flight.run(
+            key, compare, timeout_seconds=context.settings.blocking_task_timeout_seconds
+        )
     except asyncio.TimeoutError as exc:
         failure, error, level = TIMED_OUT, exc, logging.WARNING
     except NotEnoughHistory as exc:
@@ -336,22 +328,65 @@ def _assemble(
     )
 
 
+async def _forecast(
+    payload: PredictRequest,
+    series: MarketSeries,
+    context: ServiceContext,
+    request_id: str | None,
+) -> PredictResponse:
+    """The forecast in the currency the asset trades in. Identical requests share the work."""
+
+    async def work() -> PredictResponse:
+        range_result = await _run_range(series, payload, context)
+        similar = await _run_similar(series, payload, context, request_id)
+        return await calculate(
+            partial(_assemble, payload, series, range_result, similar, context), context
+        )
+
+    key = (
+        "forecast",
+        payload.asset_type,
+        normalize_symbol_input(payload.symbol),
+        series.resolved_symbol,
+        series.source,
+        series.as_of,
+        payload.horizon,
+        payload.engine,
+    )
+    return await context.single_flight.run(key, work)
+
+
+async def _exchange_rate(source: str, target: str, context: ServiceContext) -> float | None:
+    # Looked up at call time so tests can replace the provider call.
+    from backend.services.exchange_rates import remembered_rate, try_get_exchange_rate
+
+    known = remembered_rate(source, target)
+    if known is not None:
+        return known.rate
+    look_up = partial(
+        measured,
+        "yfinance_exchange_rate",
+        partial(try_get_exchange_rate, source, target),
+        context.metrics,
+        lambda rate: "ok" if rate else "failed",
+    )
+    try:
+        return await context.single_flight.run(
+            ("exchange_rate", source, target),
+            lambda: context.provider_runner.run_to_end(look_up),
+            timeout_seconds=context.settings.blocking_task_timeout_seconds,
+        )
+    except Exception:
+        logger.warning("Currency conversion unavailable", exc_info=True)
+        return None
+
+
 async def _show_in(
     response: PredictResponse, wanted: str, context: ServiceContext
 ) -> PredictResponse:
     if wanted in (NATIVE_CURRENCY, response.native_currency):
         return response
-    # Looked up at call time so tests can replace the provider call.
-    from backend.services.exchange_rates import try_get_exchange_rate
-
-    rate: float | None = None
-    try:
-        rate = await context.provider_runner.run(
-            partial(try_get_exchange_rate, response.native_currency, wanted),
-            timeout_seconds=context.settings.blocking_task_timeout_seconds,
-        )
-    except Exception:
-        logger.warning("Currency conversion unavailable", exc_info=True)
+    rate = await _exchange_rate(response.native_currency, wanted, context)
     if rate is None or not math.isfinite(rate) or rate <= 0:
         return without_conversion(response, wanted)
     return in_currency(response, wanted, rate)
@@ -361,7 +396,6 @@ async def build_prediction_response(
     payload: PredictRequest,
     *,
     context: ServiceContext,
-    metrics: PredictionMetrics | None = None,
     request_id: str | None = None,
 ) -> PredictResponse:
     started = time.perf_counter()
@@ -380,9 +414,7 @@ async def build_prediction_response(
     market_data_ms = _elapsed_ms(started)
 
     model_started = time.perf_counter()
-    range_result = await _run_range(series, payload, context)
-    similar = await _run_similar(series, payload, context, request_id)
-    native = _assemble(payload, series, range_result, similar, context)
+    native = await _forecast(payload, series, context, request_id)
     model_ms = _elapsed_ms(model_started)
 
     response = await _show_in(native, payload.display_currency, context)
@@ -409,12 +441,11 @@ async def build_prediction_response(
         model_ms=model_ms,
         total_ms=total_ms,
     )
-    if metrics is not None:
-        metrics.record_prediction(
-            engine_requested=response.engine_requested,
-            engine_used=response.engine_used,
-            total_ms=total_ms,
-            degraded=response.degraded,
-            degradation_code=response.degradation_code,
-        )
+    context.metrics.record_prediction(
+        engine_requested=response.engine_requested,
+        engine_used=response.engine_used,
+        total_ms=total_ms,
+        degraded=response.degraded,
+        degradation_code=response.degradation_code,
+    )
     return response
