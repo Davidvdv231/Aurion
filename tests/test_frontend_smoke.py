@@ -402,6 +402,7 @@ def test_the_wait_of_a_refusal_counts_from_when_it_came(page, api) -> None:
     api.answers["quotes"] = refuse_the_first
     page.clock.install()
     _open(page, "")
+    _arrived(page, waiting)
     page.wait_for_timeout(500)
     page.clock.run_for(20_000)
     page.wait_for_timeout(200)
@@ -653,6 +654,7 @@ def test_a_search_that_fails_late_leaves_the_reader_where_they_are(page, api) ->
     page.get_by_role("link", name="How it works").first.click()
     title = page.get_by_role("heading", level=1)
     expect(title).to_be_focused()
+    _arrived(page, waiting)
     for route in waiting:
         with contextlib.suppress(PlaywrightError):
             route.fulfill(status=500, json=_error("server_error", 500)[1])
@@ -760,6 +762,15 @@ def test_settings_change_the_question_and_the_address(page, api) -> None:
     assert len(api.requests("predict")) == asked
 
 
+def _arrived(page: Page, waiting: list[Route], number: int = 1) -> Route:
+    """The request with this number, once it is there: the page can be ahead of it."""
+    for _ in range(100):
+        if len(waiting) >= number:
+            return waiting[number - 1]
+        page.wait_for_timeout(100)
+    raise AssertionError(f"request {number} did not come within ten seconds")
+
+
 def test_the_old_forecast_stays_readable_while_a_new_one_is_made(page, api) -> None:
     _open(page, "#/stock/XMPL")
     expect(_statement(page)).to_contain_text("on 4 February")
@@ -772,8 +783,7 @@ def test_the_old_forecast_stays_readable_while_a_new_one_is_made(page, api) -> N
     expect(_statement(page)).to_contain_text("on 4 February")
     expect(page.locator("main")).to_have_attribute("aria-busy", "true")
 
-    answer = _forecast_for(json.loads(waiting[0].request.post_data))
-    waiting[0].fulfill(status=200, content_type="application/json", body=json.dumps(answer))
+    _answer(_arrived(page, waiting))
     expect(_statement(page)).to_contain_text("on 12 January")
     expect(page.locator("main")).not_to_have_attribute("aria-busy", "true")
 
@@ -1042,7 +1052,7 @@ def _go_back_before_the_answer(page: Page, api: Api) -> Route:
     expect(page.get_by_test_id("statement-note")).to_contain_text("Working out 14 trading days")
     page.get_by_role("radio", name="30").check(force=True)
     expect(page.get_by_test_id("statement-note")).to_contain_text("the last close")
-    return waiting[0]
+    return _arrived(page, waiting)
 
 
 @pytest.mark.parametrize("outcome", ["answer", "failure"])
@@ -1078,7 +1088,7 @@ def test_the_watch_button_keeps_focus_when_the_forecast_arrives(page, api) -> No
     _open(page, "#/stock/XMPL")
     watch = page.get_by_role("button", name="Add to watchlist")
     watch.focus()
-    _answer(waiting[0])
+    _answer(_arrived(page, waiting))
     expect(_statement(page)).to_contain_text("$117")
     expect(watch).to_be_focused()
     # The button knows the name that came with the forecast.
@@ -1086,7 +1096,7 @@ def test_the_watch_button_keeps_focus_when_the_forecast_arrives(page, api) -> No
     expect(page.locator("#announcer")).to_contain_text("Example Industries (XMPL) added")
     page.get_by_role("button", name="Refresh").click()
     page.get_by_role("button", name="Remove from watchlist").focus()
-    _answer(waiting[1])
+    _answer(_arrived(page, waiting, 2))
     expect(page.locator("main")).not_to_have_attribute("aria-busy", "true")
     expect(page.get_by_role("button", name="Remove from watchlist")).to_be_focused()
 
@@ -1426,6 +1436,7 @@ def test_rows_that_are_still_coming_survive_the_failure_of_others(page, api) -> 
     expect(_statement(page)).to_contain_text("$117")
     page.evaluate("() => { location.hash = '#/'; }")
     page.wait_for_function("() => document.querySelectorAll('.row').length >= 24")
+    _arrived(page, waiting)
     page.wait_for_timeout(300)
     for route in waiting:
         rows = [{**known, "requested_symbol": s, "symbol": s} for s in saved[12:]]
@@ -1821,6 +1832,7 @@ def test_nothing_moves_when_the_data_arrives(new_page, view, viewport) -> None:
     _open(page, VIEWS[view])
     page.evaluate("() => document.fonts.ready.then(() => true)")
     page.wait_for_timeout(600)
+    _arrived(page, waiting)
     asked = api.requests(held_back)[-1]
     answer = api._quotes(asked) if view == "market" else _forecast_for(asked)
     waiting[-1].fulfill(status=200, content_type="application/json", body=json.dumps(answer))
