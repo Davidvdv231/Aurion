@@ -395,7 +395,7 @@
 .miss-track {
   position: relative;
   height: 14px;
-  box-shadow: inset 1px 0 var(--ink3);
+  background: linear-gradient(var(--ink3), var(--ink3)) left / 1px 100% no-repeat;
 }
 
 .miss-bar, .miss-extra {

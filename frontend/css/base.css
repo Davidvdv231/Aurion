@@ -273,8 +273,8 @@ main:focus, h1:focus, h2:focus {
   font-weight: 500;
   white-space: nowrap;
   color: var(--ink2);
-  box-shadow: inset 0 -1px var(--rule);
-  transition: color var(--time-quick) var(--ease-out), box-shadow var(--time-quick) var(--ease-out);
+  background: linear-gradient(var(--rule), var(--rule)) bottom / 100% 1px no-repeat;
+  transition: color var(--time-quick) var(--ease-out), background-size var(--time-quick) var(--ease-out);
 }
 
 .choice label:hover span {
@@ -284,7 +284,7 @@ main:focus, h1:focus, h2:focus {
 .choice input:checked + span {
   color: var(--ink);
   font-weight: 700;
-  box-shadow: inset 0 -3px var(--ink);
+  background: linear-gradient(var(--ink), var(--ink)) bottom / 100% 3px no-repeat;
 }
 
 .choice input:focus-visible + span {
@@ -537,7 +537,7 @@ main:focus, h1:focus, h2:focus {
 .search input:focus {
   outline: 0;
   border-bottom-color: var(--mark);
-  box-shadow: inset 0 -1px var(--mark);
+  background: linear-gradient(var(--mark), var(--mark)) bottom / 100% 1px no-repeat;
 }
 
 .search-panel {
