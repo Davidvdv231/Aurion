@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { placeReadout, spread, touches } from "../../frontend/js/figures/plate-labels.js";
 import { edgePoints, layoutPlate, readForecast } from "../../frontend/js/figures/plate-layout.js";
 import { dayAt, readingOf } from "../../frontend/js/figures/plate-reader.js";
-import { blend, easeOut } from "../../frontend/js/figures/motion.js";
+import { blend } from "../../frontend/js/figures/motion.js";
+import { easeOut } from "../../frontend/js/numbers.js";
 
 const load = (name) => JSON.parse(readFileSync(new URL(`../fixtures/api/predict-${name}.json`, import.meta.url), "utf8"));
 const NAMES = ["stock", "crypto", "ml", "fallback", "converted", "untested"];

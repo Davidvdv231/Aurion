@@ -2,6 +2,7 @@
 // was built for. A picture of a count, so it says the count in words as well.
 
 import { put, s } from "../dom.js";
+import { outOf100 } from "../format.js";
 
 const MARKS = 100;
 const TEN = 10;
@@ -10,8 +11,6 @@ const HEIGHT = 28;
 const REACH = 4;
 const INK_SHARE = 0.62;
 const LEAST_BREAK = 1;
-
-const outOf100 = (share) => Math.round(share * MARKS);
 
 /** Left edges of the marks on whole device pixels. What is left over goes between the tens. */
 export function placeMarks(width, dpr = 1) {

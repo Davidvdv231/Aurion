@@ -20,6 +20,21 @@ test("an estimate claims three digits at most", () => {
   assert.equal(format.estimate(999.7, "USD"), "$1,000");
 });
 
+test("a currency without cents is written without them", () => {
+  assert.equal(format.price(3440, "JPY"), "¥3,440");
+  assert.equal(format.price(3440.5, "JPY"), "¥3,440.5");
+  assert.equal(format.estimate(3127.4, "JPY"), "¥3,130");
+  assert.deepEqual(format.estimates(947, 1213, "JPY"), ["¥950", "¥1,210"]);
+});
+
+test("both ends of a range are rounded to the same step", () => {
+  assert.deepEqual(format.estimates(97.68, 186.4, "USD"), ["$98", "$186"]);
+  assert.deepEqual(format.estimates(101.2, 117.3, "USD"), ["$101", "$117"]);
+  assert.deepEqual(format.estimates(0.99612, 1.00431, "USD"), ["$0.996", "$1.004"]);
+  assert.deepEqual(format.estimates(99.4, 100.6, "USD"), ["$99.40", "$100.60"]);
+  assert.deepEqual(format.estimates(0, 5, "USD"), ["$0.00", "$5.00"]);
+});
+
 test("changes carry a sign, except when they round to nothing", () => {
   assert.equal(format.change(11.8), "+11.8%");
   assert.equal(format.change(-10.55), "\u221210.6%");

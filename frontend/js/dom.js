@@ -35,6 +35,9 @@ export function put(element, ...children) {
   return fill(element, children);
 }
 
+/** A block where text will come. */
+export const ghost = (width) => h("span", { class: "ghost", style: { width } });
+
 export function reducedMotion() {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }

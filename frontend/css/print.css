@@ -1,0 +1,87 @@
+/* Paper: the forecast without its controls. Only a printer waits for this file. The past tests keep
+   their own rules, because they are loaded later. */
+
+:root, :root[data-theme] {
+  color-scheme: light;
+  --page: #fff;
+  --plate: #fff;
+}
+
+.top form, .top-nav, #theme, .skip, .settings, .identity-actions, .float-layer, .button, .surface-bar .choice, .table-details:not([open]) {
+  display: none !important;
+}
+
+.part, .lead-row {
+  padding-top: var(--space-5);
+}
+
+.plate-place, .past-tests-place {
+  min-height: 0;
+}
+
+.lead-row, .notice, .facts > * {
+  break-inside: avoid;
+}
+
+h2, h3 {
+  break-after: avoid;
+}
+
+.notice.notice-strong {
+  border: 1px solid var(--ink);
+  color-scheme: light !important;
+}
+
+.key, .held-bar {
+  print-color-adjust: exact;
+}
+
+.wrap {
+  padding-inline: 0;
+}
+
+/* The figure is laid out for paper and then scaled to what is left between the margins. */
+.plate-stage, .plate-svg {
+  height: auto;
+  max-height: 120mm;
+}
+
+.plate-stage, .tally, .miss, .driver, .similar-list li {
+  break-inside: avoid;
+}
+
+.plate-readout, .similar-bar fieldset {
+  display: none;
+}
+
+/* On paper a sticky cell covers the line under its row. */
+.table-scroll th:first-child {
+  position: static;
+  background: none;
+}
+
+.miss-bar, .miss-extra {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.similar-list {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-auto-flow: row;
+  margin-inline: 0;
+  padding-inline: 0;
+  overflow: visible;
+}
+
+.similar-pick {
+  padding-inline: var(--space-2);
+  border: 1px solid var(--rule);
+}
+
+.similar-date {
+  font-size: 0.75rem;
+}
+
+.table-scroll {
+  overflow: visible;
+}

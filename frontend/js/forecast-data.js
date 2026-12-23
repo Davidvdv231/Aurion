@@ -1,0 +1,31 @@
+// Forecasts for the asset view: from memory, from the API, or from a copy on this device.
+
+import { fetchForecast } from "./api.js";
+import { askEarly, askOnce } from "./early.js";
+import { forecastKey, rememberAsset, saveForecast } from "./library.js";
+import { assetName } from "./words.js";
+
+const MAX_AGE = 5 * 60_000;
+const memory = new Map();
+
+/** A forecast from the last few minutes, or null. */
+export function recentForecast(route) {
+  const known = memory.get(forecastKey(route));
+  return known && Date.now() - known.at < MAX_AGE ? known.forecast : null;
+}
+
+/** Asks for the forecast of the first address while its view still loads. */
+export function expectForecast(route) {
+  askEarly(forecastKey(route), (signal) => fetchForecast(route, signal));
+}
+
+/** Ask for a forecast and keep it for Back and for when there is no connection. */
+export async function loadForecast(route, signal) {
+  const forecast = await askOnce(forecastKey(route), (own) => fetchForecast(route, own), signal);
+  // "INGA" is answered as "INGA.AS". From here on the asset goes by its full symbol.
+  const resolved = { ...route, symbol: forecast.symbol };
+  memory.set(forecastKey(resolved), { forecast, at: Date.now() });
+  rememberAsset({ assetType: route.assetType, symbol: forecast.symbol, name: assetName(forecast) });
+  saveForecast(resolved, forecast);
+  return forecast;
+}

@@ -1,0 +1,768 @@
+/* The views: market, asset and reading pages, and how they print. The figures have their own file. */
+
+/* Market */
+.market-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-7);
+  padding-top: var(--space-4);
+}
+
+.market-head h1, .page-head h1, .missing h1 {
+  font-size: 2.125rem;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+}
+
+/* Part of the page itself, for a first visit. Other addresses do not show it. */
+:root:not([data-view="market"]) .market-head {
+  display: none;
+}
+
+.market-head .choice {
+  flex: none;
+}
+
+.market-head .lead {
+  margin-top: var(--space-1);
+  max-width: 78ch;
+}
+
+.recent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1) var(--space-5);
+  margin-top: var(--space-2);
+  font-size: 0.9375rem;
+}
+
+.recent > span {
+  white-space: nowrap;
+  color: var(--ink2);
+}
+
+.recent ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+}
+
+.recent a {
+  display: flex;
+  align-items: center;
+  min-height: var(--target);
+}
+
+.market-list {
+  padding-top: var(--space-5);
+}
+
+.list-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-4);
+  padding-bottom: 10px;
+}
+
+.list-title h2 {
+  font-size: 1.125rem;
+}
+
+.list-note:not(:empty) {
+  padding-bottom: var(--space-4);
+}
+
+.rows, .row-head {
+  font-variant-numeric: tabular-nums;
+}
+
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(170px, 1fr) 124px minmax(190px, 1.2fr) minmax(270px, 1.5fr) minmax(236px, 1.2fr) var(--target);
+  gap: 0 var(--space-6);
+  align-items: center;
+  min-height: 96px;
+  border-top: 1px solid var(--rule);
+}
+
+.row-head {
+  min-height: 0;
+  padding-bottom: 6px;
+  border: 0;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  color: var(--ink2);
+}
+
+.asset-list-empty .row-head {
+  display: none;
+}
+
+.row h3, .cell-name > p:first-child {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.row h3 a {
+  text-decoration: none;
+}
+
+/* The whole row opens the asset; the bookmark lies above this layer. */
+.row h3 a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.row h3 a:focus-visible {
+  outline: 0;
+}
+
+.row h3 a:focus-visible::after {
+  outline: 2px solid var(--mark);
+  outline-offset: -2px;
+  border-radius: var(--radius);
+}
+
+@media (hover: hover) {
+  .row:not(.row-head, .row-ghost):hover {
+    background: var(--hover);
+    box-shadow: calc(var(--space-3) * -1) 0 color-mix(in srgb, var(--ink) 7%, transparent), var(--space-3) 0 color-mix(in srgb, var(--ink) 7%, transparent);
+  }
+}
+
+.row .sub {
+  font-size: 0.875rem;
+}
+
+.row .button {
+  position: relative;
+}
+
+.measured {
+  font-size: 1.0625rem;
+  font-weight: 500;
+}
+
+.mini {
+  height: 72px;
+  background: var(--plate);
+}
+
+.row-range {
+  font: 300 1.5rem/1.2 var(--font-estimate);
+  letter-spacing: -0.01em;
+}
+
+.held-bar {
+  width: 100%;
+  max-width: 220px;
+  height: 14px;
+  margin-block: 3px 4px;
+}
+
+.held-in, .held-mark {
+  fill: var(--ink);
+}
+
+.held-out {
+  fill: var(--miss);
+}
+
+.held-gap {
+  fill: var(--page);
+}
+
+.cell-record > p:first-child {
+  line-height: 1.35;
+}
+
+.row-failed .cell-failure {
+  grid-column: 2 / 5;
+  color: var(--ink2);
+}
+
+.row-failed .button:not(.watch) {
+  justify-self: start;
+}
+
+.row-failed .watch {
+  grid-column: 6;
+}
+
+/* Asset */
+.identity {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+  padding-top: var(--space-4);
+}
+
+.identity h1 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+.ticker {
+  margin-left: 10px;
+  font-weight: 400;
+  color: var(--ink2);
+}
+
+.close-line {
+  min-height: 1.5em;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+.close-line b {
+  color: var(--ink);
+}
+
+.identity-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-5);
+}
+
+/* As wide as its longer text, so a press does not move the choice next to it. */
+.identity-actions .watch {
+  min-width: 212px;
+}
+
+.notices {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.notices:not(:empty) {
+  margin-top: var(--space-5);
+}
+
+.lead-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 410px);
+  gap: var(--space-6) 56px;
+  align-items: end;
+  padding-block: var(--space-5) 28px;
+}
+
+.statement-block {
+  container-type: inline-size;
+}
+
+/* As large as leaves two prices of five digits on one line. */
+.statement {
+  min-height: 2.08em;
+  font: 300 clamp(2.5rem, 7.65cqi, 4.25rem)/1.04 var(--font-estimate);
+  letter-spacing: -0.022em;
+  text-wrap: initial;
+  transition: opacity var(--time-settle) var(--ease-out);
+}
+
+.statement .line {
+  display: block;
+}
+
+.statement .ghost {
+  height: 0.62em;
+}
+
+.statement-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 1.5em;
+  margin-top: var(--space-3);
+  color: var(--ink2);
+}
+
+/* Still readable: the ink keeps more than 4.5:1 on the page. */
+.statement-block[data-state="updating"] .statement {
+  opacity: 0.62;
+}
+
+.statement-block[data-state="updating"] .statement-note {
+  color: var(--ink);
+}
+
+/* Room for the text to come, so the chart below stays where it is. */
+.record[data-state="waiting"] {
+  min-height: 176px;
+}
+
+.record-title {
+  font-size: 1.125rem;
+  line-height: 1.3;
+}
+
+.record-tally {
+  min-height: 34px;
+  margin-block: var(--space-3) 6px;
+}
+
+.record-held {
+  margin-bottom: var(--space-1);
+}
+
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+  padding-top: 20px;
+}
+
+.settings-actions {
+  display: flex;
+  margin-left: auto;
+}
+
+.settings-actions .button:last-child {
+  min-width: 104px;
+  margin-right: calc(var(--space-3) * -1);
+}
+
+.settings-help {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-basis: 100%;
+  max-width: 100ch;
+  min-height: 1.4em;
+}
+
+.surface {
+  padding-block: 18px var(--space-5);
+  background: var(--plate);
+}
+
+.surface-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+  min-height: var(--target);
+}
+
+/* The sentence gives way. The choice cannot get narrower without its words running together. */
+.surface-bar .choice {
+  flex: none;
+}
+
+.surface-bar figcaption {
+  max-width: 92ch;
+  color: var(--ink2);
+}
+
+.spans-ghost {
+  height: var(--target);
+}
+
+.plate-place {
+  min-height: 450px;
+  margin-top: var(--space-3);
+}
+
+.plate[data-state="failed"], .past-tests-figure[data-state="failed"] {
+  min-height: inherit;
+}
+
+.figure-failure {
+  display: grid;
+  place-content: center;
+  min-height: inherit;
+  padding: var(--space-5) var(--gutter);
+  color: var(--ink2);
+  text-align: center;
+}
+
+/* A block of a page: what it says, then what it shows */
+.part {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: var(--space-5) var(--space-8);
+  padding-top: var(--space-8);
+}
+
+/* What a tall figure is about stays in view beside it. */
+.part-say {
+  position: sticky;
+  top: var(--space-5);
+  align-self: start;
+}
+
+.part-say h2 {
+  font-size: 1.5rem;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.part-say p {
+  max-width: 56ch;
+  margin-top: var(--space-3);
+  color: var(--ink2);
+}
+
+.past-tests-place {
+  min-height: 420px;
+}
+
+.past-tests-place .figure-failure {
+  place-content: start;
+  padding: 0;
+  text-align: left;
+}
+
+.picked:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.table-details {
+  margin-top: var(--space-2);
+}
+
+.table-details summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  padding-top: var(--lift);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.table-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-7);
+}
+
+.facts div {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--rule);
+}
+
+.facts dt {
+  font-size: 0.875rem;
+  color: var(--ink2);
+}
+
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+.saved {
+  padding-top: var(--space-4);
+}
+
+.saved a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+}
+
+.saved .sub {
+  display: block;
+  margin-top: calc(var(--space-2) * -1);
+}
+
+/* Reading pages */
+.page-head, .missing {
+  padding-top: var(--space-6);
+}
+
+.page-head .lead, .missing .lead {
+  max-width: 62ch;
+  margin-top: var(--space-3);
+}
+
+.missing .button {
+  margin-top: var(--space-5);
+}
+
+.prose {
+  max-width: 68ch;
+}
+
+.part:has(> .prose) {
+  padding-top: 64px;
+}
+
+.study-tally .sub {
+  margin-top: var(--space-3);
+}
+
+.prose > * + * {
+  margin-top: var(--space-4);
+}
+
+.study div {
+  display: grid;
+  grid-template-columns: 9.5ch minmax(0, 1fr);
+  gap: 0 var(--space-5);
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--rule);
+}
+
+.study dt {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.5rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.study dd {
+  color: var(--ink2);
+}
+
+@media (max-width: 1360px) {
+  .row {
+    grid-template-columns: minmax(156px, 1fr) 116px minmax(170px, 1.2fr) minmax(232px, 1.5fr) 236px var(--target);
+    gap: 0 20px;
+  }
+}
+
+@media (max-width: 1200px) {
+  .row {
+    grid-template-columns: minmax(150px, 1fr) 116px minmax(220px, 1.3fr) minmax(190px, 1fr) var(--target);
+    gap: 0 var(--space-5);
+  }
+
+  .row .cell-mini, .row-head span:nth-child(3) {
+    display: none;
+  }
+
+  .row-failed .cell-failure {
+    grid-column: 2 / 4;
+  }
+
+  .row-failed .watch {
+    grid-column: 5;
+  }
+
+  .part {
+    gap: var(--space-5) var(--space-7);
+  }
+}
+
+@media (max-width: 1100px) {
+  .lead-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  .statement {
+    font-size: clamp(2.375rem, 7vw, 4.125rem);
+  }
+
+  .record {
+    max-width: 560px;
+  }
+}
+
+@media (max-width: 900px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto var(--target);
+    gap: var(--space-2) var(--space-4);
+    align-items: start;
+    padding-block: var(--space-3);
+  }
+
+  .row-head {
+    display: none;
+  }
+
+  .row .cell-mini {
+    display: block;
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .row .cell-close {
+    text-align: right;
+  }
+
+  .row .watch {
+    grid-row: 1;
+    grid-column: 3;
+    margin: -2px -10px 0 0;
+  }
+
+  .row .cell-range {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+
+  .row .cell-record {
+    grid-row: 4;
+    grid-column: 1 / -1;
+    display: grid;
+    /* A fixed first column, so the bars of all rows start at the same place. */
+    grid-template-columns: 232px minmax(0, 1fr);
+    gap: 0 var(--space-4);
+    align-items: center;
+  }
+
+  .row-failed .cell-failure {
+    grid-column: 1 / -1;
+  }
+
+  .mini {
+    height: 56px;
+  }
+
+  .identity {
+    flex-wrap: wrap;
+  }
+
+  .surface-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .part {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 56px;
+  }
+
+  .part-say {
+    position: static;
+  }
+}
+
+@media (max-width: 640px) {
+  /* The title and the choice share a line, so the first row fits on the first screen. */
+  .market-head {
+    position: relative;
+    display: block;
+    padding-top: 10px;
+  }
+
+  .market-head h1 {
+    display: flex;
+    align-items: center;
+    min-height: var(--target);
+    font-size: 1.75rem;
+  }
+
+  .market-head .lead {
+    font-size: 1rem;
+  }
+
+  .market-head .choice {
+    position: absolute;
+    top: 10px;
+    right: 0;
+  }
+
+  .market-head .choice legend {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .market-list {
+    padding-top: var(--space-4);
+  }
+
+  .recent ul {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .recent a {
+    white-space: nowrap;
+  }
+
+  .identity-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0;
+  }
+
+  /* The bookmark alone: its text stays as the name of the button. */
+  .identity-actions .watch {
+    min-width: 0;
+    width: var(--target);
+    padding: 0;
+  }
+
+  .identity-actions .watch .icon {
+    margin: 0;
+  }
+
+  .identity-actions .watch span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .statement {
+    font-size: clamp(2.25rem, 11.6vw, 3.375rem);
+    min-height: 3.12em;
+  }
+
+  .record[data-state="waiting"] {
+    min-height: 216px;
+  }
+
+  .settings {
+    gap: var(--space-2);
+  }
+
+  .settings-help {
+    min-height: 4.2em;
+  }
+
+  .settings-actions {
+    width: 100%;
+    margin-left: calc(var(--space-3) * -1);
+  }
+
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .study div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plate-place {
+    min-height: 372px;
+  }
+}
+
+@media (forced-colors: active) {
+  .ghost, .key, .held-bar {
+    forced-color-adjust: none;
+  }
+
+  .choice input:checked + span {
+    text-decoration: underline;
+  }
+}

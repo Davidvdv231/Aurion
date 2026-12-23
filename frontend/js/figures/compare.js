@@ -1,8 +1,10 @@
 // The two middles, tried on the same past days: how far each missed on average, how often its
 // direction was right, and which of them this forecast uses.
 
+import { createChecks } from "../components/checks.js";
 import { h, put, s } from "../dom.js";
 import { count, percent } from "../format.js";
+import { checkList } from "../words.js";
 
 const NAMES = { last_price: "Last price", similar_periods: "Similar periods" };
 const COIN = 0.5;
@@ -20,6 +22,11 @@ export function marksFromZero(largest) {
 const width = (share) => ({ width: `${(share * 100).toFixed(2)}%` });
 const left = (share) => ({ left: `${(share * 100).toFixed(2)}%` });
 
+/** "6% larger": relative, like the number for all 48 assets beside it. */
+function moreWords(share) {
+  return `${share < 0.095 ? percent(share * 100) : percent(share * 100, 0)} larger`;
+}
+
 /** One middle: its name, its bar from zero, and what it missed beyond the better one. */
 function missRow({ method, mape, served }, least, largest) {
   const share = (value) => (largest > 0 ? (value / largest) * LONGEST : 0);
@@ -30,7 +37,7 @@ function missRow({ method, mape, served }, least, largest) {
       h("span", { class: "miss-track", "aria-hidden": "true" },
         h("span", { class: "miss-bar", style: width(share(least)) }),
         extra > 0 && h("span", { class: "miss-extra", style: { ...left(share(least)), ...width(share(extra)) } })),
-      h("span", { class: "miss-value" }, h("b", {}, percent(mape, 2)), extra > 0 && ` ${percent(extra, 2)} more`)));
+      h("span", { class: "miss-value" }, h("b", {}, percent(mape, 2)), least > 0 && extra > 0 && ` ${moreWords(extra / least)}`)));
 }
 
 function missFigure(comparison) {
@@ -62,29 +69,15 @@ function directionFigure(comparison) {
     "The last price makes no such call."));
 }
 
-const CHECKS = {
-  validation_windows: ({ value, threshold }) => ["Enough tests", `${count(value)} separate past periods, needs ${count(threshold)}`],
-  directional_accuracy: ({ value, threshold }) => ["Direction", `right on ${percent(value * 100, 0)}, needs ${percent(threshold * 100, 0)}`],
-  error_vs_no_change: ({ value, threshold }) => ["Size of the miss", `${value.toFixed(2)} times that of the last price, may be ${threshold.toFixed(2)}`],
-};
-
-function checkList(checks) {
-  const known = checks.filter(({ code }) => CHECKS[code]);
-  if (known.length === 0) return null;
-  return h("div", { class: "comparison-checks" },
-    h("h3", {}, "Checks for similar periods"),
-    h("ul", {}, known.map((check) => {
-      const [name, text] = CHECKS[check.code](check);
-      return h("li", { "data-passed": check.passed },
-        h("span", { class: "check-verdict" }, check.passed ? "Passed" : "Failed"), h("span", {}, h("b", {}, name), `: ${text}`));
-    })));
+function checksFigure(known) {
+  return known.length > 0 && h("div", {}, h("h3", {}, "Checks for similar periods"), createChecks(known));
 }
 
 /** `comparison` and `checks` as in a response of /api/predict. */
 export function createComparison(container, { comparison, checks = [] }) {
   const scores = comparison.filter(({ method, mape }) => NAMES[method] && Number.isFinite(mape));
   put(container, scores.length
-    ? [missFigure(scores), directionFigure(scores), checkList(checks)]
+    ? [missFigure(scores), directionFigure(scores), checksFigure(checkList({ checks, comparison }))]
     : h("p", { class: "sub" }, "There is too little price history to compare the two on past days."));
   return { destroy: () => put(container) };
 }

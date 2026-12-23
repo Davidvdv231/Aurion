@@ -1,0 +1,203 @@
+/* The opening. One canvas behind, words in front. */
+
+.opening {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: var(--plate);
+  color: var(--ink);
+  font-family: var(--font-measured);
+}
+
+.opening::backdrop {
+  background: var(--plate);
+}
+
+.opening-stage {
+  --gutter: clamp(20px, 5.6vw, 144px);
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(48dvh, 1fr) auto;
+  min-height: 100dvh;
+  padding: 0 var(--gutter) max(24px, env(safe-area-inset-bottom));
+}
+
+.opening-figure {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.opening-words {
+  position: relative;
+  grid-row: 2;
+  display: grid;
+}
+
+.opening-words > * {
+  grid-area: 1 / 1;
+  align-self: start;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--time-settle) ease-out, visibility 0s var(--time-settle);
+}
+
+.opening-words > .is-shown {
+  opacity: 1;
+  visibility: visible;
+  /* The words before it leave first, because both stand in the same place. */
+  transition: opacity var(--time-settle) ease-out 160ms;
+}
+
+.opening p,
+.opening h2 {
+  margin: 0;
+}
+
+.opening h2,
+.opening-caption > p:first-child {
+  font: 300 clamp(1.5rem, 7.9vw, 4rem)/1.1 var(--font-estimate);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.opening-measured > p:first-child {
+  font-family: var(--font-measured);
+  font-weight: 400;
+}
+
+.opening h2 > span {
+  display: block;
+}
+
+.opening .opening-note {
+  max-width: 44ch;
+  margin-top: 0.75rem;
+  color: var(--ink2);
+  font-size: clamp(1rem, 2.4vw, 1.5rem);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.opening-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: clamp(8px, 2.5vw, 12px);
+  margin-top: 1.25rem;
+}
+
+.opening .button {
+  padding-inline: clamp(12px, 4vw, 1.125em);
+  font-size: clamp(1rem, 0.95vw, 1.5rem);
+}
+
+.opening .opening-enter {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--page);
+}
+
+.opening .opening-enter:hover {
+  background: var(--ink2);
+}
+
+.opening-skip {
+  position: absolute;
+  z-index: 1;
+  top: max(12px, env(safe-area-inset-top));
+  right: var(--gutter);
+  background: var(--plate);
+}
+
+.opening-skip.is-gone {
+  visibility: hidden;
+}
+
+/* Landscape: the words stand under the past, left of the falling price. */
+@media (min-aspect-ratio: 1/1) {
+  .opening-stage {
+    grid-template-rows: minmax(40dvh, 1fr) auto;
+    padding-bottom: clamp(16px, 6.4dvh, 96px);
+  }
+
+  .opening-words {
+    max-width: calc(46vw - var(--gutter) - 28px);
+  }
+
+  .opening-caption {
+    align-self: end;
+  }
+
+  .opening h2,
+  .opening-caption > p:first-child {
+    font-size: clamp(1.5rem, min(3.5vw, 6.2dvh), 6rem);
+  }
+
+  .opening .opening-note {
+    font-size: clamp(1rem, 1.25vw, 1.75rem);
+  }
+}
+
+/* A phone on its side: both buttons have to fit on one line. */
+@media (min-aspect-ratio: 1/1) and (max-height: 480px) {
+  .opening-words {
+    max-width: calc(46vw - var(--gutter) - 12px);
+  }
+
+  .opening .opening-actions .button {
+    padding-inline: 12px;
+  }
+
+  .opening .opening-note {
+    margin-top: 0.4rem;
+    font-size: 0.9375rem;
+    line-height: 1.35;
+  }
+
+  .opening-actions {
+    gap: 8px;
+    margin-top: 0.6rem;
+  }
+}
+
+/* The smallest phones on their side. */
+@media (min-aspect-ratio: 1/1) and (max-height: 480px) and (max-width: 740px) {
+  .opening-stage {
+    --gutter: 20px;
+    grid-template-rows: minmax(34dvh, 1fr) auto;
+    padding-bottom: 16px;
+  }
+
+  .opening h2,
+  .opening-caption > p:first-child {
+    font-size: 1.375rem;
+  }
+
+  .opening .opening-actions .button {
+    padding-inline: 10px;
+    font-size: 0.9375rem;
+  }
+}
+
+/* Too low for the small print. A screen reader still gets it. */
+@media (min-aspect-ratio: 1/1) and (max-height: 350px) {
+  .opening .opening-note {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opening-words > *,
+  .opening-words > .is-shown {
+    transition: none;
+  }
+}

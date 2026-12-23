@@ -2,6 +2,7 @@
 
 import { h, put, s } from "../dom.js";
 import { days as daysText, estimate, price, shortDay } from "../format.js";
+import { followPointer } from "../pointer.js";
 import { rangeEnds } from "../words.js";
 import { placeReadout } from "./plate-labels.js";
 
@@ -86,15 +87,9 @@ class Reader {
     this.#onRead = onRead;
     stage.append(this.#readout);
     this.#setAttributes({ tabindex: 0, role: "slider", "aria-label": "Read the figure day by day", "aria-orientation": "horizontal" });
-    const readPointer = (event) => this.#readPointer(event);
-    const clear = () => this.#clear();
-    stage.addEventListener("pointerdown", readPointer);
-    stage.addEventListener("pointermove", readPointer);
-    stage.addEventListener("pointerleave", (event) => event.pointerType === "mouse" && clear());
-    // The browser took the gesture over to scroll the page.
-    stage.addEventListener("pointercancel", clear);
+    followPointer(stage, { read: ({ x }) => this.#readPlace(x), leave: () => this.#clear() });
     stage.addEventListener("keydown", (event) => this.#onKey(event));
-    stage.addEventListener("blur", clear);
+    stage.addEventListener("blur", () => this.#clear());
     document.addEventListener("pointerdown", this.#onOutside);
   }
 
@@ -153,10 +148,8 @@ class Reader {
     this.#onRead?.(null);
   }
 
-  #readPointer(event) {
-    if (!this.#canRead()) return;
-    const x = event.clientX - this.#stage.getBoundingClientRect().left;
-    this.#read(dayAt(x, this.#layout, this.#data.ahead.length));
+  #readPlace(x) {
+    if (this.#canRead()) this.#read(dayAt(x, this.#layout, this.#data.ahead.length));
   }
 
   #onKey(event) {

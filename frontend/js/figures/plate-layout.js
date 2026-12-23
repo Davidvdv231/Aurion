@@ -4,6 +4,7 @@
 // Moves are log(price / last close), so "up 5%" is equally high everywhere.
 
 import { days, month, price, shortDay } from "../format.js";
+import { clamp } from "../numbers.js";
 import { rangeEnds } from "../words.js";
 import { FITTED_SHAPE, halfWidth, shapeOf } from "./density.js";
 import { FINE, STRONG, moreWords, placeClose, placeEnds, touches } from "./plate-labels.js";
@@ -27,8 +28,8 @@ const SAME = 1e-9;
 /** Above this the past and the days ahead are drawn on visibly different time scales. */
 const DIFFERENT_PACE = 1.15;
 const LEAST_REACH = 0.004;
-
-const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+/** Before the last day. Closer, "Feb" and "5 Feb" read as one label. */
+const DATE_GAP = 26;
 
 /** Everything about the forecast that does not depend on the size of the figure. */
 export function readForecast(forecast) {
@@ -108,7 +109,7 @@ function placeDates(data, shown, place, { measure, left, width }) {
     const next = months[index + 1];
     const touchesNext = next && item.x < place.today && next.x > place.today
       && next.x - measure(next.text, FINE) / 2 - item.x - half < 12;
-    return !touchesNext && item.x + half < until.x - until.half - 12 && item.x - half > left - 24;
+    return !touchesNext && item.x + half < until.x - until.half - DATE_GAP && item.x - half > left - 24;
   });
   return { months, labels: clear, until };
 }

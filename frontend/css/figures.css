@@ -40,7 +40,7 @@
   opacity: 0.6;
 }
 
-.plate-svg stop {
+.ink-stop {
   stop-color: var(--ink);
 }
 
@@ -220,9 +220,12 @@
   overflow: hidden;
 }
 
+/* All minis share one scale. What does not fit fades out, so it reads as going on. */
 .mini-svg {
   position: absolute;
   inset: 0;
+  -webkit-mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 14px), transparent);
 }
 
 .mini-ink {
@@ -346,6 +349,10 @@
   line-height: 1.3;
 }
 
+.comparison .checks {
+  margin-top: var(--space-3);
+}
+
 .comparison .sub, .drivers .sub {
   max-width: 62ch;
 }
@@ -429,15 +436,6 @@
 .direction-gap { fill: var(--page); }
 .direction-coin { fill: var(--ink); }
 
-.comparison-checks li {
-  display: flex;
-  gap: var(--space-3);
-}
-
-.check-verdict {
-  min-width: 6ch;
-}
-
 .driver-value {
   margin-top: var(--space-2);
   font-size: 1.0625rem;
@@ -511,8 +509,16 @@
   white-space: nowrap;
 }
 
+.table-scroll th:last-child, .table-scroll td:last-child {
+  padding-right: 0;
+}
+
 .table-scroll th {
   font-weight: 500;
+}
+
+.table-scroll thead th {
+  color: var(--ink2);
 }
 
 .table-scroll th:first-child {
@@ -526,51 +532,95 @@
   font-weight: 700;
 }
 
+/* What the marks of the plate mean */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-7);
+  padding-top: var(--space-3);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--ink2);
+}
+
+.legend li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  max-width: 48ch;
+}
+
+.key {
+  flex: none;
+  width: 48px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.key-line {
+  background: linear-gradient(var(--ink), var(--ink)) center / 100% 2px no-repeat;
+}
+
+.key-tone {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ink) 18%, var(--plate)) 0 25%, color-mix(in srgb, var(--ink) 38%, var(--plate)) 0 50%, color-mix(in srgb, var(--ink) 62%, var(--plate)) 0 75%, var(--ink) 0);
+}
+
+.key-edge {
+  background: repeating-linear-gradient(90deg, var(--ink) 0 12px, transparent 12px 18px) center / 100% 2.5px no-repeat;
+}
+
+.key-untested {
+  background: linear-gradient(var(--ink), var(--ink)) center / 100% 1px no-repeat;
+}
+
+/* The mark, while a forecast is being made */
+.working {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.working path {
+  animation: develop 1.6s steps(1) infinite;
+}
+
+.working path:nth-child(2) { animation-delay: 0.2s; }
+.working path:nth-child(3) { animation-delay: 0.4s; }
+.working path:nth-child(4) { animation-delay: 0.6s; }
+.working path:nth-child(5) { animation-delay: 0.8s; }
+
+@keyframes develop {
+  0% { opacity: 1; }
+  62%, 100% { opacity: 0.2; }
+}
+
+/* The checks of similar periods, in a notice and under a comparison */
+.checks {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.check-text {
+  color: var(--ink2);
+}
+
+.checks li {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.checks .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  stroke-width: 2.2;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tally-mark, .similar-pick {
     transition: none;
-  }
-}
-
-@media print {
-  /* The figure is laid out for paper and then scaled to what is left between the margins. */
-  .plate-stage, .plate-svg {
-    height: auto;
-    max-height: 120mm;
-  }
-
-  .plate-stage, .tally, .miss, .driver, .similar-list li {
-    break-inside: avoid;
-  }
-
-  .plate-readout, .similar-bar fieldset {
-    display: none;
-  }
-
-  .miss-bar, .miss-extra {
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-
-  .similar-list {
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-    grid-auto-flow: row;
-    margin-inline: 0;
-    padding-inline: 0;
-    overflow: visible;
-  }
-
-  .similar-pick {
-    padding-inline: var(--space-2);
-    border: 1px solid var(--rule);
-  }
-
-  .similar-date {
-    font-size: 0.75rem;
-  }
-
-  .table-scroll {
-    overflow: visible;
   }
 }
 

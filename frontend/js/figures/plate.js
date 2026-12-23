@@ -5,10 +5,12 @@
 
 import { h, put, s } from "../dom.js";
 import { count, day as longDay } from "../format.js";
+import { easeOut } from "../numbers.js";
 import { statement } from "../words.js";
+import { createColumn, setTones } from "./column.js";
 import { plateExposure, toneStops } from "./density.js";
 import { measureText, whenFontsArrive } from "./measure.js";
-import { blend, createTicker, easeOut, mayMove } from "./motion.js";
+import { blend, createTicker, mayMove } from "./motion.js";
 import { edgePoints, layoutPlate, middleOf, readForecast } from "./plate-layout.js";
 import { createReader } from "./plate-reader.js";
 import { drawLabels } from "./plate-text.js";
@@ -27,7 +29,9 @@ const PAPER = { clientWidth: 690, clientHeight: 430 };
 let plates = 0;
 
 const round = (value) => Number(value.toFixed(6));
-const line = (points) => points.map(([x, y], index) => `${index ? "L" : "M"}${round(x)} ${round(y)}`).join("");
+/** Lines hold moves in thousandths. Browsers drop paths that are only a few ten-thousandths high. */
+const PARTS = 1000;
+const line = (points) => points.map(([x, move], index) => `${index ? "L" : "M"}${round(x)} ${round(-move * PARTS)}`).join("");
 const put2d = (element, x, y, scaleX = 1, scaleY = 1) =>
   element.setAttribute("transform", `translate(${round(x)} ${round(y)}) scale(${round(scaleX)} ${round(scaleY)})`);
 const steady = (name) => s("path", { class: name, "vector-effect": "non-scaling-stroke" });
@@ -117,7 +121,7 @@ class Plate {
     this.#overlay = null;
     this.#summary.textContent = describe(forecast);
     const { past } = this.#data;
-    this.#past.setAttribute("d", line(past.map(({ move }, index) => [index - past.length + 1, -move])));
+    this.#past.setAttribute("d", line(past.map(({ move }, index) => [index - past.length + 1, move])));
     this.#setColumns(isSame ? this.#columns.length : 0, animate && mayMove());
     this.#draw(animate && isSame);
   }
@@ -156,22 +160,17 @@ class Plate {
     const now = performance.now();
     this.#columns = ahead.map((day, index) => {
       const column = kept[index] ?? this.#createColumn(index);
-      put(column.ink, toneStops(shape, day.width, exposure).map(({ offset, tone }) =>
-        s("stop", { offset: round(offset), "stop-opacity": round(tone) })));
+      setTones(column.ink, toneStops(shape, day.width, exposure));
       return kept[index] ?? { ...column, born: animate ? now + (index - kept.length) * wait : null };
     });
     this.#develop(now);
   }
 
   #createColumn(index) {
-    const id = `${this.#id}-day-${index + 1}`;
-    // From the middle of the column to its end, mirrored to the other half.
-    const ink = s("linearGradient", { id, x1: 0, x2: 0, y1: 0.5, y2: 1, spreadMethod: "reflect" });
-    const bar = s("rect", { x: 0, y: -1, width: 1, height: 2, fill: `url(#${id})` });
-    const group = s("g", {}, bar);
-    this.#defs.append(ink);
-    this.#days.append(group);
-    return { group, bar, ink };
+    const column = createColumn(`${this.#id}-day-${index + 1}`);
+    this.#defs.append(column.ink);
+    this.#days.append(column.group);
+    return column;
   }
 
   #resize() {
@@ -238,8 +237,8 @@ class Plate {
   #show(view) {
     this.#view = view;
     const { today, zero, perLog, pastStep, start, step, column, centers } = view;
-    put2d(this.#past, today, zero, pastStep, perLog);
-    put2d(this.#ahead, start, zero, step, perLog);
+    put2d(this.#past, today, zero, pastStep, perLog / PARTS);
+    put2d(this.#ahead, start, zero, step, perLog / PARTS);
     put2d(this.#dot, today, zero);
     this.#data.ahead.forEach((day, index) => put2d(this.#columns[index].group,
       start + index * step, zero - centers[index] * perLog, column, Math.max(1, day.reach * perLog)));
@@ -255,8 +254,8 @@ class Plate {
       const shift = centers[index] - day.center;
       return { high: day.high + shift, low: day.low + shift, middle: day.middle + shift };
     });
-    const along = (moves) => line([[lead, 0], ...moves.map((move, index) => [middleOf(index, gap), -move])]);
-    const edge = (key) => line(edgePoints(ahead, key, gap).map(([x, move]) => [x, -move]));
+    const along = (moves) => line([[lead, 0], ...moves.map((move, index) => [middleOf(index, gap), move])]);
+    const edge = (key) => line(edgePoints(ahead, key, gap));
     const paths = {
       last: `M0 0H${round(ahead.length - gap)}`,
       high: edge("high"),

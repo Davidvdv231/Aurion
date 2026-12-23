@@ -3,9 +3,9 @@
 
 import { h, put, s } from "../dom.js";
 import { percent } from "../format.js";
+import { CONDITIONS } from "../words.js";
 
 const LONGEST = 0.94;
-const STATES = { calm: "Calmer than usual", typical: "About as usual", turbulent: "Wilder than usual" };
 /** An adjustment that rounds to this or less is not worth a sentence about falling or rising. */
 const NO_ADJUSTMENT = 0.05;
 
@@ -58,7 +58,7 @@ function rank({ state, percentile, compared_days: compared }) {
       s("path", { class: "rank-wedge", d: "M0 9.4H100V20H0z" }),
       s("rect", { class: "rank-mark", x: Math.min(99.4, percentile), y: 0, width: 0.6, height: 20 })),
     h("div", { class: "rank-ends", "aria-hidden": "true" }, h("span", {}, "Calmest"), h("span", {}, "Wildest")),
-    h("p", { class: "driver-value" }, STATES[state]),
+    h("p", { class: "driver-value" }, CONDITIONS[state]),
     h("p", { class: "sub" }, `They moved more than ${percentile} of 100 earlier 20-day stretches${compared >= 400 ? " in the past two years" : " in its price history"}.`));
 }
 

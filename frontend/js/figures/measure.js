@@ -1,6 +1,6 @@
 // How wide a text will be, before it is drawn.
 
-const FAMILIES = {
+export const FAMILIES = {
   measured: '"Overpass", "Segoe UI", system-ui, sans-serif',
   estimate: '"Averia Serif Libre", Georgia, serif',
 };

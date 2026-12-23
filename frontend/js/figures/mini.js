@@ -10,8 +10,8 @@ import { FITTED_SHAPE, halfWidth } from "./density.js";
 export const SHOWN = 0.9;
 /** Ink of one column, in pixels of height at full black. The same for every day of every asset. */
 const INK = 14;
-/** The tones that are printed. Few enough for one path each, close enough to look smooth. */
-const TONES = [0.04, 0.08, 0.12, 0.17, 0.23, 0.3, 0.38, 0.48, 0.6, 0.74, 0.88, 0.95];
+/** The tones that are printed, one path each. Steps in pale ink are the easiest to see, so there they are smallest. */
+const TONES = [0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.145, 0.17, 0.2, 0.23, 0.265, 0.3, 0.345, 0.39, 0.44, 0.5, 0.57, 0.65, 0.74, 0.84, 0.95];
 const PADDING = 6;
 const FORECAST_SHARE = 0.4;
 const LEAST_COLUMN = 1.5;

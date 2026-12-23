@@ -9,6 +9,8 @@ const LINE = 19;
 /** Clear space between the price line and the label of the last close. */
 const CLOSE_GAP = 14;
 const DOT_GAP = 10;
+/** Between the label of the last close and the line that ties it to its dot. */
+const FINDER_GAP = 8;
 /** From the last column to the names of the ends. */
 const LEADER = 34;
 const PUSHES = 40;
@@ -59,7 +61,7 @@ export function placeClose({ texts, x, y, past, top, bottom, wide, measure }) {
   const heading = wide ? `Last close ${texts.price}` : texts.price;
   const width = Math.max(measure(heading, STRONG), measure(texts.date, FINE));
   const height = 2 * LINE;
-  const right = x - 3;
+  const right = x - FINDER_GAP;
   const near = past.filter((point) => point.x >= right - width - 6).map((point) => point.y);
   const above = Math.min(y, ...near) - CLOSE_GAP - height;
   const below = Math.max(y, ...near) + CLOSE_GAP;
