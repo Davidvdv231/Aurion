@@ -4,9 +4,9 @@ import { announce } from "../announce.js";
 import { isCancelled } from "../api.js";
 import { h, put } from "../dom.js";
 import { mayUseSavedCopy } from "../failures.js";
-import { moment } from "../format.js";
 import { assetKey } from "../library.js";
 import { forgetResult, loadResults, resultsInMemory, savedResults } from "../market-data.js";
+import { savedRowsNote } from "../words.js";
 import { createAssetRow, createFailedRow, createGhostRow } from "./asset-row.js";
 import { createFailure } from "./failure.js";
 
@@ -80,10 +80,10 @@ export class AssetList {
   fail(error, retry, assets = null) {
     this.#clear();
     const saved = mayUseSavedCopy(error) ? savedResults(assets) : [];
-    const oldest = saved.map((row) => row.madeAt).sort()[0];
+    const old = saved.filter(({ isNew }) => !isNew).map(({ madeAt }) => madeAt);
     this.#failure = createFailure(error, {
       retry: () => this.#retry(retry),
-      note: oldest && `These rows were saved on ${moment(oldest)}.`,
+      note: savedRowsNote(old, saved.length),
     });
     put(this.#note, this.#failure.element);
     this.#draw(saved.map(({ quote }) => ({

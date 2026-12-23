@@ -23,6 +23,8 @@ const SHOW_FLAT = "Back to the flat map";
 /** Why there is a flat map although the reader asked for a relief. */
 const WITHOUT_RELIEF = {
   failed: "This browser cannot draw the relief. The flat map shows the same tests.",
+  // A browser does not ask again for a module that failed to load.
+  missing: "The relief did not load. Reload the page to try again.",
   stopped: "The browser stopped the relief. You can show it again.",
 };
 const IDLE_WAIT = 1500;
@@ -183,11 +185,13 @@ export function createPastTests(container, { history, name }) {
 
   /** `reason` is a key of WITHOUT_RELIEF when the reader did not ask for the flat map. */
   function showMode(isRelief, reason = null) {
-    const hadFocus = axes === document.activeElement || parts.turns.contains(document.activeElement);
+    const isOver = reason === "failed" || reason === "missing";
+    const inUse = document.activeElement;
+    const isGoing = !isRelief && (axes === inUse || parts.turns.contains(inUse) || (isOver && parts.toggle === inUse));
     parts.toggle.textContent = isRelief ? SHOW_FLAT : SHOW_RELIEF;
-    parts.toggle.classList.toggle("is-waiting", reason === "failed");
-    // The controls of the relief go away with it.
-    if (hadFocus && !isRelief) parts.toggle.focus({ preventScroll: true });
+    parts.toggle.classList.toggle("is-waiting", isOver);
+    // The controls of the relief go away with it, and take the focus along.
+    if (isGoing) (isOver ? slider : parts.toggle).focus({ preventScroll: true });
     parts.root.classList.toggle("is-relief", isRelief);
     parts.status.textContent = WITHOUT_RELIEF[reason] ?? "";
     for (const [attribute, value] of [["tabindex", "0"], ["role", "group"]]) {

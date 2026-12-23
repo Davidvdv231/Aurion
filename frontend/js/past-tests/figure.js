@@ -109,8 +109,8 @@ export class Figure {
 
   async toggle() {
     if (this.isRelief) return this.#changeTo(0);
-    if (!this.#relief && !(await this.#prepareRelief())) return this.#dropRelief("failed");
-    return this.#changeTo(1);
+    const problem = await this.#prepareRelief();
+    return problem ? this.#dropRelief(problem) : this.#changeTo(1);
   }
 
   /** The flat map with the inks that hold now, at once: for printing. */
@@ -129,16 +129,21 @@ export class Figure {
     this.#data = null;
   }
 
+  /** Null when the relief is ready, otherwise what #dropRelief has to say. */
   async #prepareRelief() {
+    if (this.#relief) return null;
+    const file = await import("./relief.js").catch(() => null);
+    if (!file) return "missing";
+    if (this.#relief) return null;
+    // The page went on to something else, so nobody will read this.
+    if (!this.#data) return "failed";
     try {
-      const { createRelief } = await import("./relief.js");
-      if (!this.#data || this.#relief) return Boolean(this.#relief);
-      this.#relief = createRelief(this.#canvases.relief, () => this.#dropRelief("stopped"));
+      this.#relief = file.createRelief(this.#canvases.relief, () => this.#dropRelief(this.isRelief ? "stopped" : null));
       this.#relief?.setSurface(this.#data.surface);
       this.#relief?.setColors(mapColors(this.#inks));
-      return Boolean(this.#relief);
+      return this.#relief ? null : "failed";
     } catch {
-      return false;
+      return "failed";
     }
   }
 
@@ -149,7 +154,8 @@ export class Figure {
 
   /**
    * Back to the flat map, which holds the same tests. `reason` is "failed" when this browser cannot draw a
-   * relief, and "stopped" when it only took this one back: then the reader can ask for another.
+   * relief, "missing" when the file for it did not come, and "stopped" when the browser took this one back: then
+   * the reader can ask for another. Null when the reader was looking at the map already.
    */
   #dropRelief(reason) {
     if (!this.#data) return;

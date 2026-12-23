@@ -25,6 +25,8 @@ export class ApiError extends Error {
     this.status = status;
     this.retryable = retryable;
     this.retryAfter = retryAfter;
+    /** When it came. The wait counts from here, also when the page shows it later. */
+    this.at = Date.now();
     this.reference = reference;
   }
 }

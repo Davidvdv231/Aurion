@@ -1,7 +1,7 @@
 // The sentences Aurion says about a forecast. Pure functions: numbers in, words out.
 
 import {
-  change, count, currencyName, day, days, estimate, estimates, outOf100, percent, price, sentence, shortDay,
+  change, count, currencyName, day, days, estimate, estimates, moment, outOf100, percent, price, sentence, shortDay,
 } from "./format.js";
 import { NATIVE } from "./router.js";
 
@@ -263,4 +263,10 @@ export function spoken(forecast) {
 export function assetName({ name, symbol, asset_type: assetType }) {
   if (!name) return symbol;
   return assetType === "crypto" ? name.replace(/ USD$/, "") : name;
+}
+
+/** Which of the `shown` rows are saved ones, for when these were made: `old` holds a time for each. Null when there are none. */
+export function savedRowsNote(old, shown) {
+  if (old.length === 0) return null;
+  return `${old.length < shown ? "Some of these rows" : "These rows"} were saved on ${moment([...old].sort()[0])}.`;
 }

@@ -12,6 +12,12 @@ const TARGET = 80;
 
 const spoken = (text) => h("span", { class: "visually-hidden" }, `${text}: `);
 
+/** "$96 to $141", which in a narrow column breaks after "to" and nowhere else. */
+function breakable(range) {
+  const [from, to] = range.split(" to ");
+  return [h("span", { class: "keep" }, `${from} to`), " ", h("span", { class: "keep" }, to)];
+}
+
 /** The hold rate as a bar: tall where the range held, short where it did not, a mark at 80. */
 function heldBar(held) {
   const share = Math.round(held * 100);
@@ -31,9 +37,9 @@ function nameCell(asset, name, detail) {
 function rangeCell({ range, currency }) {
   const [low, high] = rangeEnds(range.lower, range.upper, currency);
   return h("div", { class: "cell-range" },
-    h("p", { class: "row-range" }, spoken("Range"), h("span", { class: "keep" }, `${low} to`), " ", h("span", { class: "keep" }, high)),
+    h("p", { class: "row-range" }, spoken("Range"), breakable(`${low} to ${high}`)),
     h("p", { class: "sub" }, h("span", { class: "keep" }, `on ${day(range.until, range.until)},`), " ",
-      h("span", { class: "keep" }, distance(range.lower_pct, range.upper_pct))));
+      breakable(distance(range.lower_pct, range.upper_pct))));
 }
 
 function recordCell({ range, conditions }) {

@@ -355,6 +355,62 @@ def test_market_offers_saved_rows_when_the_provider_is_down(page, api) -> None:
     expect(page.get_by_test_id("failure")).to_have_count(0)
 
 
+def _watch_many(page: Page, api: Api) -> None:
+    """A watchlist of 24 shares, whose rows come in two requests."""
+    example = _fixture("quotes")
+    symbols = [f"S{index:02}" for index in range(24)]
+
+    def answer(route: Route) -> None:
+        asked = parse_qs(urlparse(route.request.url).query)["symbols"][0]
+        names = [pair.partition(":")[2] for pair in asked.split(",")]
+        rows = [
+            {**example["quotes"][0], "symbol": name, "requested_symbol": name, "name": name}
+            for name in names
+        ]
+        route.fulfill(json={**example, "quotes": rows, "failures": []})
+
+    api.answers["quotes"] = answer
+    _store(page, watchlist=[{"symbol": symbol, "asset_type": "stock"} for symbol in symbols])
+
+
+def test_rows_that_just_came_are_not_called_saved(page, api) -> None:
+    _watch_many(page, api)
+    answer = api.answers["quotes"]
+    api.answers["quotes"] = lambda route: (
+        route.fulfill(status=503, json={}) if "S12" in route.request.url else answer(route)
+    )
+    _open(page, "")
+    failure = page.get_by_test_id("watchlist").get_by_test_id("failure")
+    expect(failure).to_be_visible()
+    expect(_rows(page, "watchlist")).to_have_count(12)
+    expect(failure).not_to_contain_text("saved on")
+
+
+def test_the_wait_of_a_refusal_counts_from_when_it_came(page, api) -> None:
+    # Regression: the list waits for its slower requests, and the countdown started after them.
+    _watch_many(page, api)
+    answer = api.answers["quotes"]
+    waiting: list[Route] = []
+
+    def refuse_the_first(route: Route) -> None:
+        if "S00" not in route.request.url:
+            waiting.append(route)
+            return
+        _, body, headers = _error("rate_limited", 429, retryable=True, Retry_After="42")
+        route.fulfill(status=429, headers=headers, json=body)
+
+    api.answers["quotes"] = refuse_the_first
+    page.clock.install()
+    _open(page, "")
+    page.wait_for_timeout(500)
+    page.clock.run_for(20_000)
+    page.wait_for_timeout(200)
+    for route in waiting:
+        answer(route)
+    clock = page.get_by_test_id("watchlist").get_by_test_id("countdown")
+    expect(clock).to_have_text(re.compile(r"in [12]\d seconds"), timeout=3000)
+
+
 def test_a_new_choice_is_said_once_its_rows_are_there(page, api) -> None:
     _store(page, watchlist=[{"symbol": "XMPL", "asset_type": "stock"}])
     _open(page, "")
@@ -444,6 +500,23 @@ def test_every_row_has_its_figure_on_a_small_laptop(new_page, width, prices) -> 
     })""")
     assert all(end <= start for (_, end), (start, _) in zip(ends, ends[1:], strict=False))
     assert row.evaluate("(row) => row.scrollWidth - row.clientWidth") <= 0
+
+
+@pytest.mark.parametrize("width", [901, 1200])
+def test_the_range_stays_in_its_column_with_a_large_font(new_page, width) -> None:
+    page = new_page(viewport={"width": width, "height": 800})
+    Api(page)
+    _open(page, "")
+    row = _rows(page, "suggested").filter(has_text="Example Wild")
+    expect(row).to_contain_text("17.5% below to 21.1% above")
+    page.evaluate("document.documentElement.style.fontSize = '125%'")
+    room = row.evaluate("""(row) => {
+      const [words, next] = [".cell-range", ".cell-record"].map((name) => row.querySelector(name));
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      return next.getBoundingClientRect().left - range.getBoundingClientRect().right;
+    }""")
+    assert room >= 0
 
 
 # Search
@@ -912,6 +985,40 @@ def test_the_relief_turns_with_buttons_and_can_be_asked_for_again(new_page) -> N
     show.click()
     expect(page.locator(".past-tests-relief")).to_be_visible()
     expect(page.locator(".past-tests-status")).to_be_empty()
+
+    # Someone who is back at the map has no use for the news.
+    page.get_by_role("button", name="Back to the flat map").click()
+    page.locator(".past-tests-relief").evaluate(
+        "(c) => c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()"
+    )
+    page.wait_for_timeout(200)
+    expect(page.locator(".past-tests-status")).to_be_empty()
+
+
+@pytest.mark.parametrize(
+    ("answer", "words"),
+    [
+        (lambda route: route.abort("internetdisconnected"), "The relief did not load. Reload"),
+        (
+            lambda route: route.fulfill(
+                content_type="text/javascript", body="export const createRelief = () => null;"
+            ),
+            "This browser cannot draw the relief.",
+        ),
+    ],
+    ids=["file does not come", "browser cannot draw"],
+)
+def test_without_a_relief_the_page_says_why_and_keeps_the_focus(new_page, answer, words) -> None:
+    page = new_page(reduced_motion="reduce")
+    Api(page)
+    page.route("**/past-tests/relief.js", answer)
+    _past_tests(page)
+    show = page.get_by_role("button", name="Show as a relief")
+    show.focus()
+    show.press("Enter")
+    expect(page.locator(".past-tests-status")).to_contain_text(words)
+    expect(show).to_be_hidden()
+    expect(page.locator(".past-tests").get_by_role("slider")).to_be_focused()
 
 
 def test_the_link_can_be_copied(new_page) -> None:

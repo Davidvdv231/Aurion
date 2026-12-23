@@ -46,22 +46,25 @@ test("after one failed request only its assets are asked for again", async () =>
   assert.ok(results.every(({ quote }) => quote));
 });
 
-const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-
 test("a request that fails at once waits for what the others bring", async () => {
   // Regression: the list stops its requests on a failure, so the slower rows were lost.
-  answerQuotes(new Set(["X0"]), pause(20));
+  let release;
+  answerQuotes(new Set(["X0"]), new Promise((resolve) => { release = resolve; }));
   const stop = new AbortController();
-  await assert.rejects(market.loadResults(assets, stop.signal));
+  const loading = market.loadResults(assets, stop.signal);
+  setTimeout(release, 20);
+  await assert.rejects(loading);
   stop.abort();
   assert.ok(market.resultsInMemory(assets.slice(12)));
 });
 
 test("leaving the page counts as leaving, also when a request had failed before", async () => {
-  answerQuotes(new Set(["X0"]), pause(20));
+  let release;
+  answerQuotes(new Set(["X0"]), new Promise((resolve) => { release = resolve; }));
   const stop = new AbortController();
   const loading = market.loadResults(assets, stop.signal);
-  await pause(5);
+  await new Promise((resolve) => { setImmediate(resolve); });
   stop.abort();
+  release();
   await assert.rejects(loading, { name: "AbortError" });
 });
