@@ -63,7 +63,8 @@ test, and both clients test against those files.
 `POST /api/predict`
 
 - Added: `name`, `exchange`, `conditions`, `comparison[]`, `checks[]`; `source.as_of`, `source.quoted_as`; the 50 and 95%
-  range per day; `evaluation.range_held`, `range_held_50`, `range_held_95`, `range_verdict`, `independent_windows`;
+  range per day; `evaluation.range_held`, `range_held_last_day`, `range_held_50`, `range_held_95`, `range_verdict`,
+  `independent_windows`;
   `explanation.drivers` (what set the width) and `explanation.similar` (look-alike periods with their paths).
 - Changed: `history` is everything the forecast used (about two years). `summary` holds the range on the last day.
 - Removed: `summary.trend`, `summary.signal`, `summary.confidence_tier`, `stats.daily_trend_pct`. They stated a direction
@@ -71,7 +72,8 @@ test, and both clients test against those files.
 - Degradation codes keep their names and meaning.
 
 `GET /api/quotes?symbols=stock:AAPL,crypto:BTC-USD&horizon=30` (new, at most 12): last close, change, a small price line,
-conditions, and the range with its record. One failed symbol does not fail the rest. Own rate-limit bucket.
+conditions, and the range with its record (`range.held` over all days, `range.held_last_day` for the day it is about). One
+failed symbol does not fail the rest. Own rate limit, counted per asset.
 
 `GET /api/range-history?symbol=AAPL&asset_type=stock&horizon=30` (new): every past test of the range. `moves[i][n]` is the
 move `n + 1` days after `origins[i]`, where 100 is the edge of the range. Feeds the "Every past test" view.
@@ -109,7 +111,7 @@ Plate has one idea that is the forecast itself:
 - **Type:** Averia Serif Libre (an average of hundreds of typefaces) for estimates, Overpass for everything measured and
   for the interface.
 - **Shape:** 3 px corners, one rule weight, no cards, no shadows except on layers that float.
-- **Copy:** plain sentences. "Held on 79 of 100 test days", not "79% calibration".
+- **Copy:** plain sentences. "Ended inside in 79 of 100 tests", not "79% calibration".
 
 Tokens live in `design/tokens.json`. `scripts/build_tokens.py` writes `frontend/css/tokens.css` and
 `mobile/src/theme/tokens.ts`; a test fails when they are out of step.

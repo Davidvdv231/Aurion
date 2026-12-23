@@ -10,15 +10,16 @@ Hooks in `.claude/settings.json` also run in every session: edited Python files 
 
 Real `.env` files are off limits: the file tools can't read them, and shell commands that name one (`cat .env`, `source .env.production`, `cp .env.example .env`) are refused. `.env.example` is fine. If a task needs a real `.env`, ask the user. The app and tests still load `.env` themselves when one exists.
 
-These mirror `.github/workflows/ci.yml`, and all of them must pass:
+These mirror `.github/workflows/ci.yml`, which also checks that `make lock` changes nothing. All of them must pass:
 
 ```bash
 python -m ruff check backend tests
 python -m ruff format --check backend tests
 python -m mypy backend
 python -m pytest tests --ignore=tests/test_frontend_smoke.py --ignore=tests/test_mobile_web_smoke.py -q
+node --test tests/web/*.test.mjs                    # web modules, no install needed
 python -m pytest tests/test_frontend_smoke.py -q    # Playwright, starts its own server
-(cd mobile && npm run typecheck)
+(cd mobile && npm run typecheck && npm test && npm audit --audit-level=critical)
 python -m pip_audit -r backend/requirements.lock --require-hashes --disable-pip
 python -m pip_audit -r requirements-dev.lock --require-hashes --disable-pip
 ```
@@ -38,8 +39,10 @@ The backend, the web client and the mobile client share one `/api/predict` respo
 
 - `backend/models.py`: the Pydantic models are the source of truth (`EngineUsed`, `degradation_code`, ...).
 - `backend/services/prediction.py`: where engines are chosen and degradation codes are emitted.
-- `frontend/app.js`: `normalizePredictResponse()` turns the raw payload into what the UI renders.
-- `mobile/src/api/types.ts`: the TypeScript mirror. Demo payloads in `mobile/src/data/demoAssets.ts` use the same shape.
+- `frontend/js/contract.js`: `normalizePredictResponse()` checks the raw payload and refuses one that breaks the contract.
+- `mobile/src/api/types.ts` and `validate.ts`: the TypeScript mirror and the same checks.
+- `tests/fixtures/api/*.json`: one real answer per case, read by the tests of all three. Rebuild them with `python tests/build_api_fixtures.py`.
+- `frontend/js/words.js` and `mobile/src/utils/words.ts`: the sentences about a forecast. The mobile tests fail when the two differ.
 - `README.md`: the degradation table and example responses document the codes publicly.
 
 ## Conventions
@@ -54,5 +57,5 @@ The backend, the web client and the mobile client share one `/api/predict` respo
 
 ## Ask before running
 
-- `scripts/generate_backtest.py` downloads live market data and overwrites `docs/backtest_results.md`, so its output changes with the market. Only regenerate it when the task is about backtests.
+- `scripts/generate_backtest.py` downloads live market data, so its output changes with the market. It prints to the screen and writes a file only with `--output`. Only regenerate it when the task is about backtests.
 - `make smoke-test` needs a running server, and `scripts/docker_smoke.sh` needs Docker.

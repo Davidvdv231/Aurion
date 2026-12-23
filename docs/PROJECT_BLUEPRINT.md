@@ -1,46 +1,58 @@
 # Aurion Project Blueprint
 
+A short map of the project. The reasons behind it are in [the design document](superpowers/specs/2026-12-22-aurion-transformation-design.md), and how to run it is in [OPERATIONS.md](OPERATIONS.md).
+
 ## Current State
 
-Aurion is a portfolio MVP with one production prediction contract shared across the backend, web client, and mobile client. The active system is centered on:
+Aurion is a portfolio MVP with one prediction contract shared by the backend, the web app and the phone app:
 
-- a FastAPI backend with rate limiting, typed prediction responses, health probes, metrics, and explicit degradation semantics
-- a vanilla JS PWA for the full browser experience
-- an Expo mobile client for the core forecast and watchlist flow
-- honest fallback behavior when the ML path underperforms or live API access is unavailable
+- a FastAPI backend that answers with a range, its record on past days and the reasons for its width
+- a web app without a build step for the whole experience: markets, forecasts, every past test, and how it works
+- an Expo app for phones with markets, forecasts, a watchlist and saved answers for when there is no connection
+- a study that shows what the forecast can and cannot do, in `research/2026-12-range-study`
 
-The repository does not currently ship a separate `ai` compatibility engine, persisted model registry, or artifact-storage pipeline. Those were earlier ideas and are not part of the live implementation.
+Aurion never makes up a price. When it cannot do what was asked, it says so and says why.
 
-## Architecture Reality
+There is no trained model that is stored, no model registry and no artifact storage. Everything is calculated from recent prices when it is asked for.
+
+## Architecture
 
 ### Backend
 
-- `backend/routes/` exposes prediction, search, top-assets, health, readiness, metrics, and validation-summary endpoints.
-- `backend/services/prediction.py` orchestrates market data retrieval, statistical forecasts, ML forecasts, quality gates, currency conversion, and response shaping.
-- `backend/services/cache.py` and `backend/services/rate_limit.py` provide dual-layer caching and Redis-backed or in-memory rate limiting.
-- `backend/services/metrics.py` keeps lightweight in-memory counters with Prometheus exposition.
+- `backend/routes/api.py`: predictions, quotes for market rows, past tests of the range, search, top assets, health and metrics.
+- `backend/services/range_forecast.py`: the range and its tests on past days.
+- `backend/ml/`: similar periods.
+- `backend/services/assessment.py`: the checks on similar periods and the verdict on the range.
+- `backend/services/prediction.py`: one forecast from start to end. `currency_view.py` converts it.
+- `backend/services/market_data.py` and `yahoo.py`: prices, cleaned and cut off at the last finished session.
+- `backend/services/cache.py`, `single_flight.py`, `rate_limit.py`: what is kept, what is shared and what is refused.
+- `backend/middleware.py` and `response_policy.py`: request ids, body limits and response headers.
 
-### Frontend
+### Web
 
-- `frontend/` is a no-build PWA.
-- The browser client normalizes the backend response, renders charts and explanation details, and keeps local theme/watchlist preferences.
+- `frontend/js/main.js` and `router.js`: which view is open. `frontend/js/views/` holds the views.
+- `frontend/js/contract.js`: refuses an answer that breaks the contract. `words.js` and `format.js` hold every sentence and number.
+- `frontend/js/figures/`: the figures. `past-tests/`: the map and the relief. `opening/`: the introduction.
+- `frontend/sw.js`: the copy for offline use. Saved forecasts are dated.
 
-### Mobile
+### Phone
 
-- `mobile/` is an Expo TypeScript client.
-- The app is API-first and only uses demo data as an explicitly labeled fallback.
-- Non-local builds require `EXPO_PUBLIC_API_BASE_URL` to be configured.
-- The asset detail view now includes a lightweight native chart for recent history and forecast bands.
+- `mobile/src/`: see [mobile/README.md](../mobile/README.md). The same words, rounding and figures as the web app, held together by tests.
+- A release build needs `EXPO_PUBLIC_API_BASE_URL`.
 
-## Product Constraints
+### Design
 
-- Market data is sourced from `yfinance`, which is sufficient for an MVP but not a premium production feed.
-- The ML engine is a k-NN analog forecaster with quality gates, not a long-running training platform.
-- There is no user authentication, account system, or persistent backend database.
+- `design/tokens.json` is the source of colours, type, spacing and motion. `scripts/build_tokens.py` writes them for both apps.
 
-## Near-Term Priorities
+## Constraints
 
-1. Deepen mobile and frontend verification beyond type/smoke coverage.
-2. Improve model validation depth across more volatile assets and horizons.
-3. Add stronger deployment documentation for Docker and Kubernetes environments.
-4. Decide whether a persisted model/artifact pipeline is actually required before reintroducing that complexity.
+- Prices come from Yahoo through `yfinance`: good enough for an MVP, not a professional feed.
+- Similar periods are nearest neighbours on one asset's own past. They did not beat the last price and are not the default.
+- There are no accounts and no database.
+
+## Next
+
+1. Test on real phones, in Safari and Firefox, and with people who use a screen reader.
+2. Run the Docker image and the Kubernetes files in a real environment.
+3. Score live forecasts as their dates pass, so that the record no longer rests on the past alone.
+4. A price feed with terms that allow a public service, if Aurion is ever offered to others.
