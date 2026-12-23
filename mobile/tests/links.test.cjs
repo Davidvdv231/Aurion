@@ -6,6 +6,7 @@ const load = createRuntime();
 const { formatLink, parseLink, webAppLink } = load('@/navigation/links');
 const { createLinking, stateFor, targetOf } = load('@/navigation/linking');
 const { mergeMatches, resolveText, typedChoices } = load('@/utils/matching');
+const { shownSymbol } = load('@/utils/symbols');
 
 const apple = { assetType: 'stock', symbol: 'AAPL', days: 30, midpoint: 'last' };
 const forecast = (params) => ({ screen: 'Forecast', params: { ...apple, ...params } });
@@ -93,6 +94,14 @@ test('typed text opens what it names and never a lookalike', () => {
   assert.equal(resolveText('ing groep', matches).symbol, 'ING');
   assert.deepEqual(resolveText('F', matches), { assetType: 'stock', symbol: 'F', name: null });
   assert.equal(resolveText('no such company', matches), null);
+});
+
+test('a coin whose Yahoo symbol carries a number goes by its short name', () => {
+  const uniswap = item('UNI7083-USD', 'Uniswap', { asset_type: 'crypto' });
+  assert.equal(resolveText('uni', [uniswap]).symbol, 'UNI7083-USD');
+  assert.deepEqual(typedChoices('uni', [uniswap]).map((asset) => asset.assetType), ['stock']);
+  assert.equal(shownSymbol('UNI7083-USD'), 'UNI-USD');
+  for (const symbol of ['BTC-USD', 'C98-USD', '1INCH-USD', '0700.HK', 'AAPL']) assert.equal(shownSymbol(symbol), symbol);
 });
 
 test('a symbol that is not in the list can be opened as either kind', () => {

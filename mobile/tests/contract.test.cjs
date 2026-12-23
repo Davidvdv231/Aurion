@@ -31,12 +31,25 @@ const BROKEN = [
   ['an unknown verdict', ['evaluation', 'range_verdict'], 'great'],
   ['no summary', ['summary'], undefined],
   ['no source', ['source'], null],
+  ['a tested range without its hold rate on the last day', ['evaluation', 'range_held_last_day'], null],
+  ['a headline that is not the last day of the forecast', ['summary', 'range_low'], 1],
+  ['a day that does not exist', ['source', 'as_of'], '2026-13-45'],
+  ['the 30th of February', ['source', 'as_of'], '2026-02-30'],
 ];
 for (const [what, path, replacement] of BROKEN) {
   test(`a forecast with ${what} is refused`, () => {
     assert.throws(() => readPrediction(withField(fixture('predict-stock'), path, replacement)), ContractError);
   });
 }
+
+test('a forecast of no days at all is refused', () => {
+  assert.throws(() => readPrediction({ ...fixture('predict-stock'), horizon_days: 0, forecast: [] }), ContractError);
+});
+
+test('a range without tests needs no hold rate', () => {
+  const { evaluation } = readPrediction(fixture('predict-untested'));
+  assert.deepEqual([evaluation.range_verdict, evaluation.range_held, evaluation.range_held_last_day], ['untested', null, null]);
+});
 
 test('nothing, a list and text are refused', () => {
   for (const payload of [null, undefined, [], 'forecast', 7]) assert.throws(() => readPrediction(payload), ContractError);
@@ -50,6 +63,14 @@ test('one unreadable market row becomes a failure and leaves the others alone', 
   const failure = answer.failures.find((item) => item.code === 'unreadable');
   assert.equal(failure.requested_symbol, first.requested_symbol);
   assert.equal(failure.retryable, true);
+});
+
+test('a market row that was tested needs the share of the day it names', () => {
+  const quotes = fixture('quotes');
+  const [first, ...others] = quotes.quotes;
+  const answer = readQuotes({ ...quotes, quotes: [withField(first, ['range', 'held_last_day'], null), ...others] });
+  assert.deepEqual(answer.quotes, others);
+  assert.equal(answer.failures.at(-1).requested_symbol, first.requested_symbol);
 });
 
 test('broken tickers are left out, but a missing list is refused', () => {

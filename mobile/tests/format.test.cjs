@@ -24,12 +24,13 @@ test('money reads the same as in the web app', async () => {
 });
 
 test('shares, counts and changes read the same as in the web app', async () => {
-  const { percent, change, share, count, currencyName, days } = await web;
+  const { percent, change, outOf100, sentence, count, currencyName, days } = await web;
   for (const value of VALUES) {
     assert.equal(mobile.percent(value), percent(value));
     assert.equal(mobile.change(value), change(value));
-    assert.equal(mobile.share(value), share(value));
   }
+  for (const part of [0, 0.004, 0.6351, 0.795, 1]) assert.equal(mobile.outOf100(part), outOf100(part));
+  assert.equal(mobile.sentence('euros, as traded'), sentence('euros, as traded'));
   for (const whole of [0, 7, 330, 2831, 1234567, null]) assert.equal(mobile.count(whole), count(whole));
   for (const number of [1, 7, 30]) {
     for (const type of ['stock', 'crypto']) assert.equal(mobile.days(number, type), days(number, type));

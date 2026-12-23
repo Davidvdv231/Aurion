@@ -117,10 +117,8 @@ export function change(value: Maybe<number>, digits = 1): string {
   return `${value > 0 ? "+" : MINUS}${text}%`;
 }
 
-/** A share between 0 and 1 as a whole percentage: "78%". */
-export function share(value: Maybe<number>): string {
-  return isNumber(value) ? `${Math.round(value * 100)}%` : MISSING;
-}
+/** A share between 0 and 1 as a number of days in a hundred: 78. */
+export const outOf100 = (value: number): number => Math.round(value * 100);
 
 export function count(value: Maybe<number>): string {
   return isNumber(value) ? decimal(value, 0, 0) : MISSING;
@@ -176,6 +174,9 @@ export function moment(iso: Maybe<string>): string {
   const clock = [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
   return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()} at ${clock}`;
 }
+
+/** The same words with a capital in front. */
+export const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** "US dollars", "euros", "Swiss francs": the name used in a sentence. */
 export function currencyName(code: string): string {

@@ -4,7 +4,6 @@ import type { ForecastState } from "@/hooks/forecastState";
 import { currencyName, days, moment } from "@/utils/format";
 
 export const FIRST = "Collecting prices and testing the range.";
-export const SLOW = "Still working. Two years of prices are being collected and tested.";
 
 export function progressText({ query, shown, isWorking }: ForecastState): string | null {
   if (!isWorking) return null;

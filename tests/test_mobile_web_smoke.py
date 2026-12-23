@@ -30,7 +30,6 @@ FIXTURES = ROOT / "tests" / "fixtures" / "api"
 # match the pinned Playwright release (e.g. Claude Code cloud sessions).
 CHROMIUM_EXECUTABLE = os.environ.get("AURION_CHROMIUM_EXECUTABLE") or None
 API_BASE = "http://api.aurion.test"
-PORT = 8767
 PHONE = {"width": 375, "height": 812}
 CORS = {
     "Access-Control-Allow-Origin": "*",
@@ -85,6 +84,8 @@ class FakeApi:
     def __init__(self) -> None:
         self.is_down = False
         self.is_damaged = False
+        self.has_suggestions = True
+        self.failing: set[str] = set()
         self.predictions: list[dict[str, Any]] = []
         self.quoted: list[list[str]] = []
         self.unexpected: list[str] = []
@@ -108,6 +109,9 @@ class FakeApi:
             return self._predict(json.loads(route.request.post_data or "{}"))
         if address.path == "/api/quotes":
             return 200, self._quotes(query["symbols"].split(","))
+        if address.path == "/api/top-assets" and not self.has_suggestions:
+            error = {"code": "provider_unavailable", "message": "No answer.", "retryable": True}
+            return 503, {"error": error}
         if address.path == "/api/top-assets":
             items = self._tickers("", query["asset_type"])
             return 200, {
@@ -138,8 +142,29 @@ class FakeApi:
     def _quotes(self, asked: list[str]) -> dict[str, Any]:
         self.quoted.append(asked)
         quotes = fixture("quotes")
-        chosen = [q for q in quotes["quotes"] if f"{q['asset_type']}:{q['symbol']}" in asked]
-        return {**quotes, "quotes": chosen, "failures": []}
+        known = {f"{quote['asset_type']}:{quote['symbol']}": quote for quote in quotes["quotes"]}
+        first = quotes["quotes"][0]
+        pairs = [key.split(":", 1) for key in asked]
+        return {
+            **quotes,
+            "quotes": [
+                known.get(f"{kind}:{symbol}")
+                or {**first, "symbol": symbol, "requested_symbol": symbol, "name": symbol}
+                for kind, symbol in pairs
+                if symbol not in self.failing
+            ],
+            "failures": [
+                {
+                    "requested_symbol": symbol,
+                    "asset_type": kind,
+                    "code": "server_error",
+                    "message": "Something broke.",
+                    "retryable": True,
+                }
+                for kind, symbol in pairs
+                if symbol in self.failing
+            ],
+        }
 
     def _tickers(self, text: str, asset_type: str) -> list[dict[str, Any]]:
         return [
@@ -181,10 +206,11 @@ def mobile_web_url() -> Iterator[str]:
     directory = ROOT / export_dir
     if not (directory / "index.html").is_file():
         pytest.fail(f"There is no web export in {directory}")
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), partial(AppHandler, directory=str(directory)))
+    # Port 0 takes a free one, so parts of this file can run at the same time.
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(AppHandler, directory=str(directory)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    yield f"http://127.0.0.1:{PORT}"
+    yield f"http://127.0.0.1:{server.server_port}"
     server.shutdown()
     server.server_close()
     thread.join(timeout=10)
@@ -212,7 +238,14 @@ def open_app(mobile_web_url: str, browser: Browser, api: FakeApi) -> Iterator[Op
     errors: list[str] = []
     contexts = []
 
-    def start(path: str = "/", *, introduced: bool = True, text: int = 16, **options: Any) -> Page:
+    def start(
+        path: str = "/",
+        *,
+        introduced: bool = True,
+        text: int = 16,
+        saved: str | None = None,
+        **options: Any,
+    ) -> Page:
         context = browser.new_context(
             **{"viewport": PHONE, "has_touch": True, "locale": "en-US", **options}
         )
@@ -220,6 +253,8 @@ def open_app(mobile_web_url: str, browser: Browser, api: FakeApi) -> Iterator[Op
         context.route(f"{API_BASE}/**", api.handle)
         if introduced:
             context.add_init_script(INTRODUCED)
+        if saved:
+            context.add_init_script(saved)
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))
         if text != 16:
@@ -241,6 +276,27 @@ def statement(page: Page) -> Any:
 
 def choose(page: Page, group: str, option: str) -> None:
     page.get_by_role("radiogroup", name=group).get_by_role("radio", name=option).click()
+
+
+def watched(*symbols: str) -> str:
+    """A saved watchlist, for a page that has not opened yet."""
+    items = [
+        {"symbol": s, "name": s, "assetType": "stock", "addedAt": "2026-12-01T09:00:00Z"}
+        for s in symbols
+    ]
+    return f"localStorage.setItem('watchlist-v1', {json.dumps(json.dumps(items))})"
+
+
+# A browser has no pull to refresh, so its handler is found in React and called from there.
+PULLS = """() => {
+    const root = document.getElementById("root");
+    const key = Object.keys(root).find((name) => name.startsWith("__reactContainer$"));
+    const visit = (fiber) => !fiber ? [] : [
+        ...(typeof fiber.memoizedProps?.onRefresh === "function" ? [fiber.memoizedProps] : []),
+        ...visit(fiber.child), ...visit(fiber.sibling),
+    ];
+    return visit(root[key].stateNode.current).filter((props) => "refreshing" in props);
+}"""
 
 
 def overflow(page: Page) -> int:
@@ -270,7 +326,7 @@ def test_tabs_show_ranges_from_one_request(open_app: OpenApp, api: FakeApi) -> N
     row = page.get_by_test_id("row-XMPL")
     expect(row).to_contain_text("$101 to $117")
     expect(row).to_contain_text("$108.54")
-    expect(row).to_contain_text("88 of 100")
+    expect(row).to_contain_text("Ended inside in 92 of 100 tests")
     assert len(api.quoted) == 1
     assert len(api.quoted[0]) <= 12
 
@@ -308,7 +364,12 @@ def test_forecast_leads_with_the_range_and_its_record(open_app: OpenApp, api: Fa
     page = open_app("/forecast/stock/XMPL")
     expect(statement(page)).to_contain_text("Between $101 and $117")
     expect(statement(page)).to_contain_text("4 February")
-    expect(page.get_by_test_id("held")).to_contain_text("88 of 100")
+    expect(page.get_by_test_id("statement-note")).to_contain_text("Built to hold 8 times in 10.")
+    record = page.get_by_test_id("record")
+    expect(record.get_by_role("heading")).to_have_text(
+        "In tests, the price ended inside 92 times in 100"
+    )
+    expect(record).to_contain_text("the price was inside on 88 of 100")
     expect(page.get_by_test_id("tally")).to_be_visible()
     assert api.quoted == [], "the markets under a linked forecast have to wait"
     assert api.predictions == [
@@ -538,3 +599,69 @@ def test_nothing_sticks_out_sideways(open_app: OpenApp, width: int) -> None:
     page = open_app("/forecast/stock/XMPL", viewport={"width": width, "height": 800})
     expect(statement(page)).to_be_visible()
     assert overflow(page) <= 0
+
+
+def test_a_long_watchlist_fills_in_the_rows_that_are_looked_at(
+    open_app: OpenApp, api: FakeApi
+) -> None:
+    page = open_app("/watchlist", saved=watched(*(f"S{index:02}" for index in range(60))))
+    expect(page.get_by_test_id("row-S00")).to_contain_text("$101 to $117")
+    page.wait_for_timeout(500)
+    assert [len(asked) for asked in api.quoted] == [12], "rows further down can wait"
+
+    page.mouse.move(180, 500)
+    for symbol in ("S20", "S40", "S59"):
+        row = page.get_by_test_id(f"row-{symbol}")
+        for _ in range(60):
+            if row.count() and (box := row.bounding_box()) and box["y"] < 500:
+                break
+            page.mouse.wheel(0, 400)
+            page.wait_for_timeout(40)
+        expect(row).to_contain_text("$101 to $117")
+    assert max(len(asked) for asked in api.quoted) == 12
+
+
+@pytest.mark.parametrize("problem", ["empty watchlist", "no suggestions", "no server", "none"])
+def test_a_pull_ends_when_the_refresh_does(open_app: OpenApp, api: FakeApi, problem: str) -> None:
+    api.has_suggestions = problem != "no suggestions"
+    api.is_down = problem == "no server"
+    page = open_app("/watchlist" if problem == "empty watchlist" else "/")
+    expect(page.get_by_role("heading", level=1).first).to_be_visible()
+    page.wait_for_load_state("networkidle")
+    page.evaluate(f"() => {{ ({PULLS})().at(-1).onRefresh(); }}")
+    page.wait_for_timeout(1000)
+    assert not any(page.evaluate(f"() => ({PULLS})().map((props) => props.refreshing)"))
+
+
+def test_a_row_says_aloud_what_it_shows(open_app: OpenApp, api: FakeApi) -> None:
+    api.failing = {"XWLD"}
+    page = open_app()
+
+    def spoken(symbol: str) -> str:
+        row = page.get_by_test_id(f"row-{symbol}")
+        return row.get_by_role("link").get_attribute("aria-label") or ""
+
+    expect(page.get_by_test_id("row-XWLD")).to_contain_text("Something went wrong at our end")
+    assert spoken("XWLD") == "Example Wild Holdings. Something went wrong at our end"
+    assert "This price is old" in spoken("XPNC.L")
+    assert "This price is old" not in spoken("XMPL")
+    assert spoken("XNEW").endswith("Calmer lately")
+
+
+def test_an_asset_that_does_not_exist_cannot_be_saved(open_app: OpenApp) -> None:
+    page = open_app("/forecast/stock/NOPE")
+    expect(page.get_by_test_id("failure")).to_contain_text("No prices found for NOPE")
+    expect(page.get_by_test_id("watch-NOPE")).to_have_count(0)
+
+    kept = open_app("/forecast/stock/NOPE", saved=watched("NOPE"))
+    expect(kept.get_by_test_id("failure")).to_contain_text("No prices found for NOPE")
+    expect(kept.get_by_role("button", name="Remove NOPE from your watchlist")).to_be_visible()
+
+
+def test_a_missing_close_is_told_by_the_price_and_not_as_an_alarm(open_app: OpenApp) -> None:
+    page = open_app("/forecast/stock/XWLD")
+    expect(page.get_by_test_id("missing-close")).to_have_text(
+        "Yahoo has no closing price for 22 December yet, so the range starts from 21 December."
+    )
+    expect(page.get_by_test_id("data-note")).to_have_count(0)
+    expect(page.get_by_test_id("sources")).to_contain_text("Last close used")

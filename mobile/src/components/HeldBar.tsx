@@ -5,7 +5,7 @@ import { makeStyles } from "@/theme/theme";
 
 const TARGET = "80%";
 
-/** A hold rate as a bar: tall where the range held, short where it did not, with a mark at 80. */
+/** The record of a range as a bar: tall for tests that ended inside, short for the others, with a mark at 80. */
 export function HeldBar({ held }: { held: number }) {
   const styles = useStyles();
   return (

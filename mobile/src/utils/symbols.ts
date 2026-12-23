@@ -18,6 +18,12 @@ export function canonicalSymbol(assetType: AssetType, text: string): string {
   return assetType === "crypto" && symbol && !symbol.includes("-") ? `${symbol}-USD` : symbol;
 }
 
+/** Yahoo adds a number to some coins: HYPE32196-USD. Links and requests need it, a reader does not. */
+export const shownSymbol = (symbol: string): string => symbol.replace(/\d{4,}-USD$/, "-USD");
+
+/** A symbol as a reader knows it: BTC for BTC-USD. */
+export const plainSymbol = (symbol: string): string => shownSymbol(symbol).replace(/-USD$/, "");
+
 export const assetKey = ({ assetType, symbol }: AssetId): string => `${assetType}:${symbol}`;
 
 export const isSameAsset = (first: AssetId, second: AssetId): boolean =>

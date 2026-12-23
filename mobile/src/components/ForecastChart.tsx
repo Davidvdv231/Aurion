@@ -8,7 +8,7 @@ import { Hairline } from "@/components/plate/Hairline";
 import { Legend } from "@/components/plate/Legend";
 import { PlateInk } from "@/components/plate/PlateInk";
 import { MAX_LABEL_SCALE, PlateLabels } from "@/components/plate/PlateLabels";
-import { layoutPlate, overlayOf, type PlateLayout } from "@/figure/plate";
+import { layoutPlate, overlayOf, testedShare, type PlateLayout } from "@/figure/plate";
 import { readDay } from "@/figure/reading";
 import { useLayout } from "@/hooks/useLayout";
 import { makeStyles } from "@/theme/theme";
@@ -22,10 +22,9 @@ const MARGIN_BOTTOM = 28;
 /** Between the last column and the edge of the screen, apart from the price itself. */
 const PRICE_GAP = 18;
 const { small, body } = tokens.text;
-const IDLE = { title: "Drag across the chart to read one day.", text: "The denser the ink, the more likely a price is on that day." };
+const IDLE = { title: "Drag across the chart to read one day.", text: "The stronger the ink, the more likely a price is on that day." };
 /** How wide the interface typeface runs, in parts of its size. A little generous. */
 const LETTER = 0.5;
-const NO_HISTORY = "There is no price history to draw this forecast with. Every day is in the table further down.";
 
 interface ForecastChartProps {
   forecast: PredictResponse;
@@ -39,12 +38,12 @@ function usePlateLayout({ forecast, picked }: ForecastChartProps, width: number)
   return useMemo(() => {
     const { history, forecast: points, display_currency: currency } = forecast;
     const { last_close: lastClose } = forecast.stats;
-    if (width === 0 || history.length === 0) return null;
+    if (width === 0) return null;
     const end = points[points.length - 1];
     const price = Math.max(...rangeEnds(end.lower, end.upper, currency).map(widthInEm)) * body.size * Math.min(textScale, MAX_LABEL_SCALE);
     const margins = { top: MARGIN_TOP, right: Math.ceil(price) + PRICE_GAP, bottom: MARGIN_BOTTOM, left: isTablet ? gutter : 0 };
     const overlay = picked && overlayOf(picked, history, lastClose);
-    return layoutPlate({ history, forecast: points, lastClose, held: forecast.evaluation.range_held, overlay, width, height, margins });
+    return layoutPlate({ history, forecast: points, lastClose, held: testedShare(forecast.evaluation), overlay, width, height, margins });
   }, [forecast, picked, width, height, isTablet, gutter, textScale]);
 }
 
@@ -84,9 +83,6 @@ export function ForecastChart({ forecast, picked }: ForecastChartProps) {
   const reading = useMemo(() => readDay(forecast, day ?? forecast.forecast.length), [forecast, day]);
   const measure = ({ nativeEvent }: LayoutChangeEvent) => setWidth(Math.round(nativeEvent.layout.width));
 
-  if (forecast.history.length === 0) {
-    return <View style={[styles.surface, { padding: gutter }]}><Copy tone="ink2">{NO_HISTORY}</Copy></View>;
-  }
   return (
     <View style={styles.surface} testID="plate">
       <View style={{ paddingHorizontal: gutter, minHeight: readoutHeight }} aria-hidden testID="readout">
@@ -103,7 +99,7 @@ export function ForecastChart({ forecast, picked }: ForecastChartProps) {
           </>
         )}
       </View>
-      <View style={{ paddingHorizontal: gutter }}><Legend held={forecast.evaluation.range_held} picked={picked} /></View>
+      <View style={{ paddingHorizontal: gutter }}><Legend held={testedShare(forecast.evaluation)} picked={picked} /></View>
     </View>
   );
 }

@@ -21,14 +21,15 @@ import { useSuggestions } from "@/hooks/useSuggestions";
 import { makeStyles } from "@/theme/theme";
 import { moment } from "@/utils/format";
 import { resolveText, type Asset } from "@/utils/matching";
-import { assetKey } from "@/utils/symbols";
+import { assetKey, shownSymbol } from "@/utils/symbols";
 
-const LEAD = "Where a price will probably be 30 trading days from now, and how often a range like that held in the past.";
+const LEAD = "How far each price could move in the next 30 trading days, and how often such a range held.";
 const KINDS = [{ value: "stock" as const, label: "Stocks" }, { value: "crypto" as const, label: "Crypto" }];
 const NOTES: Record<AssetType, string> = {
   stock: "Trending on Yahoo Finance today.",
   crypto: "The largest coins by value.",
 };
+const LEFT_OUT = "Coins tied to a currency, such as Tether, are left out. Search still finds them.";
 const GHOSTS = 6;
 const NO_ASSETS: Asset[] = [];
 
@@ -67,14 +68,11 @@ function Suggested({ onOpen }: { onOpen: (asset: Asset) => void }) {
   const { gutter, isLargeText } = useLayout();
   const [assetType, setAssetType] = useState<AssetType>("stock");
   const suggestions = useSuggestions(assetType);
-  const { rows, isWorking, error, savedAt, refresh, retryRow } = useRows(suggestions.assets ?? NO_ASSETS);
+  const { rows, error, savedAt, refresh, retryRow } = useRows(suggestions.assets ?? NO_ASSETS);
 
   const failure = suggestions.error ?? error;
-  const retry = useCallback(() => {
-    if (suggestions.error) suggestions.retry();
-    else refresh();
-  }, [suggestions, refresh]);
-  const pull = usePull(isWorking, retry);
+  const retry = useCallback(() => (suggestions.error ? suggestions.retry() : refresh()), [suggestions, refresh]);
+  const pull = usePull(retry);
   const renderRow = useCallback(({ item }: { item: Row }) => (
     <AssetRow row={item} isStacked={isLargeText} onOpen={onOpen} onRetry={retryRow} renderAction={watchButton} />
   ), [isLargeText, onOpen, retryRow]);
@@ -86,6 +84,7 @@ function Suggested({ onOpen }: { onOpen: (asset: Asset) => void }) {
       <View style={styles.choice}>
         <TextToggle legend="Suggested" options={KINDS} value={assetType} onChange={setAssetType} />
         <Copy size="small" tone="ink2">{NOTES[assetType]}</Copy>
+        {assetType === "crypto" && <Copy size="small" tone="ink2">{LEFT_OUT}</Copy>}
       </View>
       {failure && (
         <FailureNote error={failure} onRetry={retry} instead={savedAt ? `These rows were saved on ${moment(savedAt)}.` : undefined} />
@@ -122,7 +121,7 @@ function OpenedRecently({ onOpen }: { onOpen: (asset: Asset) => void }) {
       <View style={styles.recent}>
         {assets.map((asset) => (
           <Pressable key={assetKey(asset)} role="link" onPress={() => onOpen(asset)} style={({ pressed }) => [styles.link, pressed && styles.pressed]}>
-            <Copy style={styles.linkText}>{asset.name ?? asset.symbol}</Copy>
+            <Copy style={styles.linkText}>{asset.name ?? shownSymbol(asset.symbol)}</Copy>
           </Pressable>
         ))}
       </View>

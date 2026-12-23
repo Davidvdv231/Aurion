@@ -8,7 +8,7 @@ import { useLayout } from "@/hooks/useLayout";
 import type { SearchState } from "@/hooks/useSearch";
 import { makeStyles } from "@/theme/theme";
 import { toAsset, typedChoices, type Asset } from "@/utils/matching";
-import { assetKey } from "@/utils/symbols";
+import { assetKey, shownSymbol } from "@/utils/symbols";
 
 interface Choice {
   key: string;
@@ -22,7 +22,7 @@ function choicesFor(typed: string, { matches, isWorking }: SearchState): Choice[
     key: assetKey(toAsset(item)),
     asset: toAsset(item),
     title: item.name,
-    detail: [item.symbol, item.asset_type === "crypto" ? "coin" : item.exchange].filter(Boolean).join(", "),
+    detail: [shownSymbol(item.symbol), item.asset_type === "crypto" ? "coin" : item.exchange].filter(Boolean).join(", "),
   }));
   // Offered once the list is in: before that it may still hold the same asset under its name.
   const own = isWorking ? [] : typedChoices(typed, matches).map((asset) => ({

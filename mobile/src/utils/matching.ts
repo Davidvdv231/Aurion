@@ -2,7 +2,7 @@
 
 import type { AssetId } from "@/api/client";
 import type { AssetType, TickerItem } from "@/api/types";
-import { canonicalSymbol, isSymbol } from "@/utils/symbols";
+import { canonicalSymbol, isSymbol, shownSymbol } from "@/utils/symbols";
 
 export interface Asset extends AssetId {
   name: string | null;
@@ -22,7 +22,7 @@ export const toAsset = (item: TickerItem): Asset => ({
 });
 
 const isExact = (item: TickerItem, text: string): boolean =>
-  item.symbol === text || (item.asset_type === "crypto" && item.symbol === `${text}-USD`);
+  item.symbol === text || (item.asset_type === "crypto" && shownSymbol(item.symbol) === `${text}-USD`);
 
 /** "ing" names "ING Groep", but "f" does not name "Ferrari". */
 function startsName(item: TickerItem, text: string): boolean {

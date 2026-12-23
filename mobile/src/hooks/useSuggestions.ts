@@ -10,7 +10,7 @@ export interface Suggestions {
   /** Null until they are known. */
   assets: Asset[] | null;
   error: ApiError | null;
-  retry: () => void;
+  retry: () => Promise<void>;
 }
 
 interface Answer {

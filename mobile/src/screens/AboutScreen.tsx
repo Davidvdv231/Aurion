@@ -18,52 +18,11 @@ import { useMessages } from "@/context/MessageContext";
 import { useSettings } from "@/context/SettingsContext";
 import { useLayout } from "@/hooks/useLayout";
 import type { RootStackParamList } from "@/navigation/types";
+import { LEAD, LIMITS, METHOD, STUDY } from "@/screens/aboutText";
 import { market } from "@/services/marketService";
 import type { AppearanceChoice } from "@/storage/settings";
 import { makeStyles } from "@/theme/theme";
 import { currencyName } from "@/utils/format";
-
-const LEAD = "Aurion does not say where a price will go. It says how far the price could move, and how often that was right before.";
-
-const PARTS: { title: string; texts: string[] }[] = [
-  {
-    title: "How the range is made",
-    texts: [
-      "Aurion takes about two years of daily closing prices and works out how far the price moves on a typical day. Recent days count for 60%, the whole period for 40%. For shares, a recent fall makes the range wider.",
-      "Further ahead the range is wider. Four times as many days makes it twice as wide.",
-      "It is built so that the price ends inside it on 80 of 100 days. So on 20 of 100 days it should end outside.",
-    ],
-  },
-  {
-    title: "Why the middle is the last price",
-    texts: [
-      "Because nothing Aurion tested did better. It can also look for similar periods in the past and follow what came next. In tests that missed by slightly more, so you have to ask for it.",
-      "Asking for it does not mean you get it. If similar periods fail a check on the asset's own past, Aurion uses the last price and tells you which check failed.",
-    ],
-  },
-  {
-    title: "What a larger test found",
-    texts: [
-      "2,831 past days from 2022 to 2026 on 48 assets, each with a forecast for 7, 14 and 30 days ahead. None of those days was used to tune the method.",
-    ],
-  },
-  {
-    title: "What it cannot know",
-    texts: [
-      "News, earnings dates, takeovers, court cases: none of it is in past prices, so none of it is in the range.",
-      "It also cannot see a change coming. After calm years the range is narrow, and the first weeks of a crisis break it.",
-    ],
-  },
-];
-
-const STUDY = [
-  ["Days that ended inside the range built to hold on 80%", "79.7%"],
-  ["The same, for 30 days ahead only", "78.4%"],
-  ["The same, when the next 30 trading days were more than a quarter wilder than the last 60", "66%"],
-  ["How much more similar periods missed than the last price", "2.1%"],
-  ["How often similar periods pointed the right way", "About half"],
-] as const;
-const SURVIVORS = "The 48 assets were chosen in 2026. They lean to companies that survived, so the real record may be a little worse.";
 
 const APPEARANCES: { value: AppearanceChoice; label: string }[] = [
   { value: "system", label: "Like the device" },
@@ -83,12 +42,12 @@ export function AboutScreen() {
         <Copy size="lead">{LEAD}</Copy>
       </View>
       <Settings />
-      {PARTS.map(({ title, texts }) => (
-        <Section key={title} title={title} texts={texts}>
-          {title === "What a larger test found" && <Facts facts={STUDY} />}
-          {title === "What a larger test found" && <Copy tone="ink2">{SURVIVORS}</Copy>}
-        </Section>
-      ))}
+      {METHOD.map(({ title, texts }) => <Section key={title} title={title} texts={texts} />)}
+      <Section title={STUDY.title} texts={STUDY.texts}>
+        <Facts facts={STUDY.results} />
+        <Copy tone="ink2">{STUDY.limit}</Copy>
+      </Section>
+      <Section title={LIMITS.title} texts={LIMITS.texts} />
       <OnTheWeb />
       <OnThisDevice />
     </ScrollView>
@@ -145,8 +104,8 @@ function OnThisDevice() {
   };
   return (
     <Section title="Data on this device" texts={[
-      "Prices come from Yahoo Finance, once a day, adjusted for splits and dividends. If they are old, repaired or missing, the forecast says so.",
-      "Your watchlist and your last forecasts are kept on this device and nowhere else. The saved forecasts open without a connection.",
+      "Prices come from Yahoo Finance, once a day, adjusted for splits and dividends. If they are old or missing, the forecast says so.",
+      "Your watchlist and your last forecasts are kept on this device. Aurion has no accounts. The saved forecasts open without a connection.",
     ]}>
       <Button label="Delete saved forecasts" onPress={clear} />
       <Button label="See the introduction again" onPress={() => navigation.navigate("Intro")} />

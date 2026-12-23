@@ -1,6 +1,6 @@
 // What Aurion's range would have been on 19 February 2020, and what the price did next. Copied from
 // frontend/js/opening/replay.js, which scripts/build_opening.py makes from real closing prices;
-// tests/intro.test.cjs compares the two. Every number is a percentage above or below that day's close.
+// tests/figure.test.cjs compares the two. Every number is a percentage above or below that day's close.
 
 export const replay = {
   day: "2020-02-19",

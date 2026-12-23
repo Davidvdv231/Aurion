@@ -10,7 +10,8 @@ import { forecastKey } from "@/storage/savedForecasts";
 const REFRESH_AFTER_MS = 15 * 60_000;
 
 export interface ForecastRequest extends ForecastState {
-  refresh: () => void;
+  /** Done when the answer is in, or has failed. */
+  refresh: () => Promise<void>;
 }
 
 /** One forecast: a saved copy at once when there is one, and the new answer behind it. */
@@ -54,13 +55,13 @@ export function useForecast(query: ForecastQuery): ForecastRequest {
 
   const refresh = useCallback(() => {
     dispatch({ type: "refreshed", query });
-    void load(query);
+    return load(query);
   }, [key, load]);
 
   useReturn((reason) => {
     const isOld = Date.now() - Date.parse(state.shown?.forecast.generated_at ?? "") > REFRESH_AFTER_MS;
     const failedOffline = state.error?.kind === "offline";
-    if (!state.isWorking && (reason === "online" ? failedOffline : isOld)) refresh();
+    if (!state.isWorking && (reason === "online" ? failedOffline : isOld)) void refresh();
   });
 
   return { ...state, refresh };

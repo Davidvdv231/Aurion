@@ -15,13 +15,12 @@ export interface Row {
 
 export interface Rows {
   rows: Row[];
-  isWorking: boolean;
   /** Set when no answer came at all. A single asset that failed has it in its row. */
   error: ApiError | null;
   /** When the oldest row was saved, if saved rows are standing in. */
   savedAt: string | null;
-  /** Asks for every row again. */
-  refresh: () => void;
+  /** Asks for every row again. Done when the answer is in, or has failed. */
+  refresh: () => Promise<void>;
   /** Asks again for one asset that failed. */
   retryRow: (asset: Asset) => void;
 }
@@ -35,7 +34,6 @@ interface Copy {
 export function useRows(assets: readonly Asset[]): Rows {
   const [answers, setAnswers] = useState<ReadonlyMap<string, RowResult>>(new Map());
   const [copies, setCopies] = useState<ReadonlyMap<string, Copy>>(new Map());
-  const [isWorking, setWorking] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const request = useRef<AbortController | null>(null);
   const key = assets.map(assetKey).join(",");
@@ -53,7 +51,6 @@ export function useRows(assets: readonly Asset[]): Rows {
     if (assets.length === 0) return;
     const own = new AbortController();
     request.current = own;
-    setWorking(true);
     setError(null);
     try {
       const results = await market.loadRows(assets, own.signal);
@@ -63,7 +60,6 @@ export function useRows(assets: readonly Asset[]): Rows {
       if (own.signal.aborted || failure instanceof RequestCancelled) return;
       setError(toApiError(failure));
     }
-    setWorking(false);
     // The key stands for the list, which is a new array on every render.
   }, [key]);
 
@@ -74,7 +70,7 @@ export function useRows(assets: readonly Asset[]): Rows {
 
   const refresh = useCallback(() => {
     market.forgetRows(assets);
-    void load();
+    return load();
   }, [key, load]);
 
   const retryRow = useCallback((asset: Asset) => {
@@ -93,6 +89,6 @@ export function useRows(assets: readonly Asset[]): Rows {
     });
     const standIns = assets.filter((asset) => !answers.has(assetKey(asset)))
       .flatMap((asset) => copies.get(assetKey(asset))?.madeAt ?? []);
-    return { rows, isWorking, error, savedAt: [...standIns].sort()[0] ?? null, refresh, retryRow };
-  }, [key, answers, copies, isWorking, error, refresh, retryRow]);
+    return { rows, error, savedAt: [...standIns].sort()[0] ?? null, refresh, retryRow };
+  }, [key, answers, copies, error, refresh, retryRow]);
 }

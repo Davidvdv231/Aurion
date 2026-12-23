@@ -59,7 +59,7 @@ export interface Dash {
 const DOTTED: Dash = { pattern: [2, 5], offset: 0 };
 
 /**
- * Dashes that ink exactly the share of a line that its range held on test days. The line starts and
+ * Dashes that ink exactly the share of a line that its range held in tests. The line starts and
  * ends half way through a dash, so a whole number of them fits. A range without tests is dotted.
  */
 export function dashFor(length: number, held: number | null, period: number): Dash {

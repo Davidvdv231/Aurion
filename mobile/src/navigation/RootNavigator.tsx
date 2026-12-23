@@ -13,6 +13,7 @@ import { HomeScreen } from "@/screens/HomeScreen";
 import { WatchlistScreen } from "@/screens/WatchlistScreen";
 import { WelcomeScreen } from "@/screens/WelcomeScreen";
 import { useTheme } from "@/theme/theme";
+import { shownSymbol } from "@/utils/symbols";
 
 const MAX_TITLE_SCALE = 1.4;
 /** In a browser the title would be a second main heading, next to the name of the asset. */
@@ -49,7 +50,7 @@ export function RootNavigator() {
     >
       <Stack.Screen name="Intro" component={WelcomeScreen} options={{ headerShown: false, title: "Aurion" }} />
       <Stack.Screen name="Tabs" component={TabScreens} options={{ headerShown: false, title: "Markets" }} />
-      <Stack.Screen name="Forecast" component={AssetDetailScreen} options={({ route }) => ({ title: route.params.symbol, headerTitle: plainTitle })} />
+      <Stack.Screen name="Forecast" component={AssetDetailScreen} options={({ route }) => ({ title: shownSymbol(route.params.symbol), headerTitle: plainTitle })} />
     </Stack.Navigator>
   );
 }

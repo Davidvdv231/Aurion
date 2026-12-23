@@ -7,7 +7,7 @@ import { useTheme } from "@/theme/theme";
 
 const HEIGHT = 34;
 
-/** 100 test days as 100 marks: tall where the range held, short where it did not. */
+/** 100 tests as 100 marks: tall where the price ended inside the range, short where it did not. */
 export const Tally = memo(function Tally({ held, target }: { held: number; target: number }) {
   const { colors } = useTheme();
   const [width, setWidth] = useState(0);

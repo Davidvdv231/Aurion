@@ -4,7 +4,7 @@ const { createRuntime, fixture, PREDICTIONS } = require('./runtime.cjs');
 
 const load = createRuntime();
 const density = load('@/figure/density');
-const { dayAt, daysToShow, layoutPlate, overlayOf, xOf, yOf } = load('@/figure/plate');
+const { dayAt, daysToShow, layoutPlate, overlayOf, testedShare, xOf, yOf } = load('@/figure/plate');
 const { dashFor, lengthOf, priceTicks, tickDecimals } = load('@/figure/scale');
 const { layoutMini } = load('@/figure/mini');
 const { tallyPaths } = load('@/figure/tally');
@@ -18,7 +18,7 @@ const near = (actual, expected, tolerance, message) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message ?? ''} ${actual} is not within ${tolerance} of ${expected}`);
 const SIZE = { width: 375, height: 340, margins: { top: 34, right: 60, bottom: 28, left: 0 } };
 const layoutOf = (forecast, more = {}) =>
-  layoutPlate({ history: forecast.history, forecast: forecast.forecast, lastClose: forecast.stats.last_close, held: forecast.evaluation.range_held, ...SIZE, ...more });
+  layoutPlate({ history: forecast.history, forecast: forecast.forecast, lastClose: forecast.stats.last_close, held: testedShare(forecast.evaluation), ...SIZE, ...more });
 
 /** The rectangles of a layer, as { left, top, width, bottom }. */
 const blocksOf = (path) => [...path.matchAll(/M([\d.-]+) ([\d.-]+)h([\d.]+)V([\d.-]+)h/g)]
@@ -127,7 +127,7 @@ test('as much of each edge is inked as the range held, in a whole number of dash
     assert.deepEqual([drawn, open, offset], [theirs.drawn, theirs.open, theirs.offset]);
   }
   const forecast = fixture('predict-stock');
-  for (const { dash: { pattern } } of layoutOf(forecast).edges) near(pattern[0] / (pattern[0] + pattern[1]), forecast.evaluation.range_held, 1e-9);
+  for (const { dash: { pattern } } of layoutOf(forecast).edges) near(pattern[0] / (pattern[0] + pattern[1]), forecast.evaluation.range_held_last_day, 1e-9);
   const { pattern: [dot, gap] } = dashFor(412, null, 14);
   assert.ok(dot < gap, 'without tests the edge is dotted');
   assert.equal(lengthOf([[0, 0], [3, 4], [3, 10]]), 11);
@@ -145,9 +145,33 @@ test('a similar period starts from the last close of today', () => {
   assert.ok(layout.overlay.startsWith('M'));
 });
 
-test('a row is drawn like in the web app, on one scale for every asset', async () => {
+test('the edge shows the record of the last day, and none without a verdict', () => {
+  const { evaluation } = fixture('predict-stock');
+  assert.equal(testedShare(evaluation), evaluation.range_held_last_day);
+  // With less than one separate test the API sends its shares, but calls the range untested.
+  assert.equal(testedShare({ ...evaluation, range_verdict: 'untested', independent_windows: 0 }), null);
+  assert.equal(testedShare(fixture('predict-untested').evaluation), null);
+});
+
+/** Quotes whose line or range is too large for the scale that the others share. */
+function wildQuotes() {
+  const [quote] = fixture('quotes').quotes;
+  const spark = Array.from({ length: 60 }, (_, index) => quote.last_close * Math.exp(1.4 - (1.4 * index) / 59));
+  const range = { ...quote.range, lower: quote.last_close * 0.4, upper: quote.last_close * 2.5 };
+  return [{ ...quote, spark }, { ...quote, range }, { ...quote, spark, range }];
+}
+
+test('the whole line of a row lies inside its figure, however wild the asset', () => {
+  for (const quote of [...fixture('quotes').quotes, ...wildQuotes()]) {
+    const heights = [...layoutMini(quote, 124, 72, 2).line.matchAll(/[ML][\d.-]+ ([\d.-]+)/g)].map(([, y]) => Number(y));
+    assert.equal(heights.length, quote.spark.length);
+    for (const y of heights) assert.ok(y >= 1 && y <= 71, `${y} of 72`);
+  }
+});
+
+test('a row is drawn like in the web app', async () => {
   const web = await import('../../frontend/js/figures/mini.js');
-  for (const quote of fixture('quotes').quotes) {
+  for (const quote of [...fixture('quotes').quotes, ...wildQuotes()]) {
     const mine = layoutMini(quote, 124, 72, 2);
     const theirs = web.layoutMini(quote, 124, 72, 2);
     assert.equal(mine.line.replace(/\.0(?=[ L]|$)/g, ''), theirs.past, 'the web leaves out a zero after the point');

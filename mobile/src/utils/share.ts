@@ -9,7 +9,7 @@ import { assetName, record, statement } from "@/utils/words";
 export function shareText(forecast: PredictResponse): string {
   const { text } = statement(forecast);
   const { held, title } = record(forecast.evaluation);
-  const tested = held === null ? title : `Such a range held on ${held} of 100 test days`;
+  const tested = held === null ? title : `In tests, the price ended inside such a range ${held} times in 100`;
   return `${assetName(forecast)}: ${text.charAt(0).toLowerCase()}${text.slice(1)}. ${tested}.`;
 }
 

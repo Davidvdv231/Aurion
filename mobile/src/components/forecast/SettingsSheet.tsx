@@ -4,15 +4,13 @@ import type { DisplayCurrency, PredictResponse } from "@/api/types";
 import { OptionList } from "@/components/OptionList";
 import { Sheet } from "@/components/Sheet";
 import { CURRENCIES, type Midpoint } from "@/navigation/links";
-import { currencyName } from "@/utils/format";
-
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+import { currencyName, sentence } from "@/utils/format";
 
 /** Every currency once: the one the asset trades in is "as traded". */
 export function currencyOptions(native: string | null): { value: DisplayCurrency; label: string }[] {
   return CURRENCIES.filter((code) => code !== native).map((code) => ({
     value: code,
-    label: code !== "NATIVE" ? capital(currencyName(code)) : native ? `As traded, ${currencyName(native)}` : "As traded",
+    label: code !== "NATIVE" ? sentence(currencyName(code)) : native ? `As traded, ${currencyName(native)}` : "As traded",
   }));
 }
 

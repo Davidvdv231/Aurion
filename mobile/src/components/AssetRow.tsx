@@ -13,6 +13,7 @@ import { makeStyles } from "@/theme/theme";
 import { describeFailure } from "@/utils/failures";
 import { day, price, shortDay } from "@/utils/format";
 import type { Asset } from "@/utils/matching";
+import { shownSymbol } from "@/utils/symbols";
 import { assetName, conditionWords, distance, rangeEnds, shortRecord } from "@/utils/words";
 
 const MINI = { width: 124, height: 72 };
@@ -31,12 +32,12 @@ interface AssetRowProps {
 export const AssetRow = memo(function AssetRow({ row, isStacked, onOpen, onRetry, renderAction }: AssetRowProps) {
   const styles = useStyles();
   const { asset, result } = row;
-  const name = result?.quote ? assetName(result.quote) : asset.name ?? asset.symbol;
+  const name = result?.quote ? assetName(result.quote) : asset.name ?? shownSymbol(asset.symbol);
   return (
     <View style={styles.row} testID={`row-${asset.symbol}`}>
       <Pressable
         role="link"
-        aria-label={result?.quote ? rowLabel(name, result.quote) : name}
+        aria-label={rowLabel(name, row)}
         onPress={() => onOpen(result?.quote ? { ...asset, name } : asset)}
         style={({ pressed }) => [styles.press, pressed && styles.pressed]}
       >
@@ -56,16 +57,12 @@ export const AssetRow = memo(function AssetRow({ row, isStacked, onOpen, onRetry
 });
 
 function Identity({ asset, result }: { asset: Asset; result?: RowResult }) {
-  if (result?.failure) {
-    const { code, message, retryable } = result.failure;
-    const { title } = describeFailure(new ApiError({ kind: "http", code, message, retryable }), { asset });
-    return <Copy size="small" tone="ink2">{title}</Copy>;
-  }
-  if (!result?.quote) return <Copy size="small" tone="ink2">{asset.symbol}</Copy>;
+  if (result?.failure) return <Copy size="small" tone="ink2">{failureTitle(asset, result.failure)}</Copy>;
+  if (!result?.quote) return <Copy size="small" tone="ink2">{shownSymbol(asset.symbol)}</Copy>;
   const { symbol, last_close: close, currency, as_of: asOf, stale } = result.quote;
   return (
     <Copy size="small" tone="ink2" tabular>
-      {`${symbol}, `}
+      {`${shownSymbol(symbol)}, `}
       <Copy size="small" strong>{price(close, currency)}</Copy>
       {stale ? ". " : ` on ${shortDay(asOf)}`}
       {stale && <Copy size="small" strong>{`Old: ${shortDay(asOf)}`}</Copy>}
@@ -84,7 +81,7 @@ function Forecast({ quote, isStacked }: { quote: Quote; isStacked: boolean }) {
       <View style={isStacked ? undefined : styles.words}>
         <Copy estimate style={styles.range}>{`${low} to ${high}`}</Copy>
         <Copy size="fine" tone="ink2">{`on ${day(range.until, range.until)}`}</Copy>
-        {held !== null && range.held !== null && <View style={styles.held}><HeldBar held={range.held} /></View>}
+        {held !== null && range.held_last_day !== null && <View style={styles.held}><HeldBar held={range.held_last_day} /></View>}
         <Copy size="fine">{held ?? verdict}</Copy>
         <Copy size="fine" tone="ink2">{[held && verdict, conditionWords(conditions)].filter(Boolean).join(". ")}</Copy>
       </View>
@@ -121,16 +118,28 @@ export function GhostRow() {
   );
 }
 
-function rowLabel(name: string, quote: Quote): string {
+function failureTitle(asset: Asset, { code, message, retryable }: NonNullable<RowResult["failure"]>): string {
+  return describeFailure(new ApiError({ kind: "http", code, message, retryable }), { asset }).title;
+}
+
+/** Everything the row shows, for a screen reader: a label takes the place of the text inside it. */
+function rowLabel(name: string, { asset, result }: Row): string {
+  if (result?.failure) return `${name}. ${failureTitle(asset, result.failure)}`;
+  return result?.quote ? quoteLabel(name, result.quote) : name;
+}
+
+function quoteLabel(name: string, quote: Quote): string {
   const { range, currency } = quote;
   const [low, high] = rangeEnds(range.lower, range.upper, currency);
   const { held, verdict } = shortRecord(range);
   return [
     name,
-    `closed at ${price(quote.last_close, currency)} on ${shortDay(quote.as_of)}`,
+    `Closed at ${price(quote.last_close, currency)} on ${shortDay(quote.as_of)}`,
+    quote.stale && "This price is old",
     `Range ${low} to ${high} on ${day(range.until, range.until)}, ${distance(range.lower_pct, range.upper_pct)} the last close`,
     [held, verdict].filter(Boolean).join(", "),
-  ].join(". ");
+    conditionWords(quote.conditions),
+  ].filter(Boolean).join(". ");
 }
 
 const useStyles = makeStyles((theme) => ({

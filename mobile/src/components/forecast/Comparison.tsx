@@ -8,7 +8,7 @@ import { Checks } from "@/components/forecast/Checks";
 import { Section } from "@/components/SectionHeader";
 import { makeStyles } from "@/theme/theme";
 import { count, percent } from "@/utils/format";
-import { checkWords } from "@/utils/words";
+import { checkWords, COMPARISON_TITLE, directionWords } from "@/utils/words";
 
 const WHAT = [
   "Both were tried on the same past days of this asset. The checks decide whether similar periods may be used when you ask for them.",
@@ -30,14 +30,18 @@ export const Comparison = memo(function Comparison({ forecast }: { forecast: Pre
   const words = checkWords(checks, comparison);
   const least = Math.min(...comparison.map(({ mape }) => mape));
   return (
-    <Section title="Which middle missed by less" texts={WHAT} testID="comparison">
+    <Section title={COMPARISON_TITLE} texts={WHAT} testID="comparison">
       <Bars bars={comparison.map(({ method, mape, served }) => ({
         label: NAMES[method], value: mape, text: percent(mape, 2), hollow: !served,
         note: [served && "used here", least > 0 && mape > least && moreWords(mape / least - 1)].filter(Boolean).join(", "),
       }))} />
       <Copy size="small" tone="ink2">{`The average miss over ${count(comparison[0].windows)} past forecasts. Shorter is better.`}</Copy>
+      <View style={styles.part}>
+        <Heading level={3} size="body">Direction</Heading>
+        <Copy size="small" tone="ink2">{directionWords(forecast)}</Copy>
+      </View>
       {words.length > 0 && (
-        <View style={styles.checks}>
+        <View style={styles.part}>
           <Heading level={3} size="body">Checks for similar periods</Heading>
           <Checks checks={words} />
         </View>
@@ -47,7 +51,7 @@ export const Comparison = memo(function Comparison({ forecast }: { forecast: Pre
 });
 
 const useStyles = makeStyles((theme) => ({
-  checks: {
+  part: {
     gap: theme.space.sm,
     paddingTop: theme.space.md,
   },

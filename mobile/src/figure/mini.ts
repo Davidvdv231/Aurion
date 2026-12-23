@@ -1,6 +1,6 @@
-// The small figure in a list row, by the rules of frontend/js/figures/mini.js. Every one has the
-// same scale: its height always shows the same percentage. So a wild asset looks wild next to a
-// calm one, and what does not fit runs off the plate.
+// The small figure in a list row, by the rules of frontend/js/figures/mini.js. They share one scale,
+// so a wild asset looks wild next to a calm one. Only a figure whose line or range does not fit in
+// it steps back until everything does.
 
 import type { Quote } from "@/api/types";
 import { FITTED_SHAPE, halfWidth } from "@/figure/density";
@@ -8,8 +8,10 @@ import { inkLayers, type InkLayer } from "@/figure/layers";
 import { linePath } from "@/figure/plate";
 import type { Point } from "@/figure/scale";
 
-/** What the height shows, as log(price / price): 45% up and 45% down from its middle. */
+/** What the height shows at least, as log(price / price): 0.45 up and down from its middle. */
 const SHOWN = 0.9;
+/** Kept free above and below, so that half of the line is not cut off there. */
+const MARGIN = 2;
 /** Ink of one column, in pixels of height at full black. The same for every day of every asset. */
 const INK = 14;
 /** The tones that are printed. Steps in pale ink are the easiest to see, so there they are smallest. */
@@ -27,11 +29,11 @@ export interface MiniLayout {
   ink: InkLayer[];
 }
 
-/** Where the middle of the frame lies: the range comes first, then as much of the past as fits. */
-function middleOfFrame(moves: readonly number[], center: number, half: number): number {
-  const room = Math.max(0, SHOWN / 2 - half * CLEAR);
-  const wanted = moves.length > 0 ? (Math.max(...moves, center + half) + Math.min(...moves, center - half)) / 2 : center;
-  return Math.min(center + room, Math.max(center - room, wanted));
+/** The middle of the frame and how much of the price it shows, with the past and the range in it. */
+function frameOf(moves: readonly number[], center: number, half: number, height: number): { middle: number; shown: number } {
+  const top = Math.max(...moves, center + half * CLEAR);
+  const bottom = Math.min(...moves, center - half * CLEAR);
+  return { middle: (top + bottom) / 2, shown: Math.max(SHOWN, ((top - bottom) * height) / (height - 2 * MARGIN)) };
 }
 
 /** `pixels` is how many device pixels one point has, so that columns end on whole ones. */
@@ -40,8 +42,8 @@ export function layoutMini({ spark, last_close: last, range }: MiniQuote, width:
   const moves = spark.map((close) => Math.log(close / last));
   const half = halfWidth(lower, upper);
   const center = Math.log(Math.sqrt(lower * upper) / last);
-  const middle = middleOfFrame(moves, center, half);
-  const perLog = height / SHOWN;
+  const { middle, shown } = frameOf(moves, center, half, height);
+  const perLog = height / shown;
   const y = (move: number) => height / 2 - (move - middle) * perLog;
 
   const step = Math.max(1, Math.floor((((width - 2 * PADDING) * FORECAST_SHARE) / count) * pixels)) / pixels;

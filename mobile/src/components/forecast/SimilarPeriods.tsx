@@ -8,14 +8,13 @@ import { Copy } from "@/components/Copy";
 import { Section } from "@/components/SectionHeader";
 import { sparkPath } from "@/figure/spark";
 import { makeStyles, useTheme } from "@/theme/theme";
-import { change, count, days, shortDay } from "@/utils/format";
+import { change, count, days, sentence, shortDay } from "@/utils/format";
 import { tick } from "@/utils/haptics";
 import { webKeys } from "@/utils/webKeys";
-import { assetName } from "@/utils/words";
+import { assetName, similarWords } from "@/utils/words";
 
 const SHOWN_AT_FIRST = 5;
 const SPARK = { width: 84, height: 34 };
-const TO_EXPLORE = "They are here to explore, not to follow. In tests they did no better than periods picked at random, and they do not set the range.";
 
 interface SimilarPeriodsProps {
   forecast: PredictResponse;
@@ -43,9 +42,10 @@ export const SimilarPeriods = memo(function SimilarPeriods({ forecast, picked, o
   const ahead = days(forecast.horizon_days, forecast.asset_type);
   const unit = forecast.asset_type === "crypto" ? "days" : "trading days";
   const what = `${count(periods.length)} stretches of ${assetName(forecast)}'s own past that looked most like the last 60 ${unit}, and what came after. Pick one to lay it over the chart.`;
+  const { limit, role } = similarWords(forecast);
   const shown = showsAll ? periods : periods.slice(0, SHOWN_AT_FIRST);
   return (
-    <Section title="Similar periods" texts={[what, TO_EXPLORE, whatCame(similar, ahead.replace(/^one/, "One"))]} testID="similar">
+    <Section title="Similar periods" texts={[what, `${limit} ${role}`, whatCame(similar, sentence(ahead))]} testID="similar">
       <View role="radiogroup" aria-label="Similar periods, closest match first">
         {shown.map((period) => (
           <PeriodRow key={period.end} period={period} ahead={ahead} limits={limits} isPicked={picked?.end === period.end} onPick={onPick} />

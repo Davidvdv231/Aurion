@@ -1,6 +1,6 @@
 // Where everything on the plate goes. Pure geometry: prices in, coordinates and SVG paths out.
 
-import type { ForecastPoint, HistoryPoint } from "@/api/types";
+import type { ForecastPoint, HistoryPoint, PredictionEvaluation } from "@/api/types";
 import { halfWidth, plateExposure, shapeOf } from "@/figure/density";
 import { inkLayers, type InkLayer } from "@/figure/layers";
 import { dashFor, lengthOf, priceTicks, type Dash, type Point } from "@/figure/scale";
@@ -29,7 +29,7 @@ export interface PlateInput {
   history: readonly HistoryPoint[];
   forecast: readonly ForecastPoint[];
   lastClose: number;
-  /** The share of test days on which the range held, or null when it was not tested. */
+  /** The share of tests that ended inside the range, or null when it was not tested. */
   held: number | null;
   /** Prices of a picked period: its lead-in up to the last close, then what followed. */
   overlay?: Overlay | null;
@@ -154,6 +154,10 @@ function overlayPath(frame: Frame, overlay: Overlay): string {
   const lead = before.map((price, index) => [xOf(frame, index - before.length + 1), yOf(frame, price)] as const);
   return linePath([...lead, ...overlay.after.map((price, index) => [xOf(frame, index + 1), yOf(frame, price)] as const)]);
 }
+
+/** The share of tests that ended inside. Null without a verdict, also when a few tests did run. */
+export const testedShare = ({ range_verdict: verdict, range_held_last_day: held }: PredictionEvaluation): number | null =>
+  verdict === "untested" ? null : held;
 
 export function layoutPlate(input: PlateInput): PlateLayout {
   const { history, forecast, held, overlay, width, height, margins } = input;

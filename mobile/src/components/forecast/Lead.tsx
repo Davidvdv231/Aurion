@@ -7,7 +7,7 @@ import { Tally } from "@/components/Tally";
 import { useLayout } from "@/hooks/useLayout";
 import { makeStyles } from "@/theme/theme";
 import { fittingSize } from "@/utils/textWidth";
-import { distance, record, statement } from "@/utils/words";
+import { odds, record, statement } from "@/utils/words";
 
 const LARGEST = { phone: 50, tablet: 68 };
 const NO_BREAK = "\u00a0";
@@ -24,7 +24,6 @@ export function Statement({ forecast, updating }: StatementProps) {
   const styles = useStyles();
   const { width, gutter, isTablet } = useLayout();
   const { low, high, date } = statement(forecast);
-  const { range_low_pct: lower, range_high_pct: upper } = forecast.summary;
   const lines = [`Between ${low}`, `and ${high}`, `on ${date}`];
   // As large as the screen allows, whatever the text setting: larger would break inside a price.
   const fontSize = fittingSize(lines, width - 2 * gutter, isTablet ? LARGEST.tablet : LARGEST.phone);
@@ -37,24 +36,22 @@ export function Statement({ forecast, updating }: StatementProps) {
         {lines.map(keep).join(" ")}
       </Heading>
       <Copy tone={updating ? "ink" : "ink2"} testID="statement-note">
-        {updating ?? `That is ${distance(lower, upper)} the last close.`}
+        {updating ?? odds(forecast)}
       </Copy>
     </View>
   );
 }
 
-/** How often such a range held on this asset's own past. */
+/** How often the price ended inside such a range on this asset's own past. */
 export function Record({ evaluation }: { evaluation: PredictionEvaluation }) {
   const styles = useStyles();
-  const { title, held, target, detail } = record(evaluation);
+  const { title, held, target, detail, basis } = record(evaluation);
   return (
-    <View style={styles.record}>
-      <Heading size="lead" testID="verdict">{title}</Heading>
+    <View style={styles.record} testID="record">
+      <Heading size="lead">{title}</Heading>
       {held !== null && <Tally held={held} target={target} />}
-      {held !== null && (
-        <Copy testID="held">It held on <Copy strong>{`${held} of 100`}</Copy>{` test days. It is built to hold on ${target}.`}</Copy>
-      )}
-      <Copy size="small" tone="ink2">{detail}</Copy>
+      <Copy>{detail}</Copy>
+      {basis && <Copy size="small" tone="ink2">{basis}</Copy>}
     </View>
   );
 }

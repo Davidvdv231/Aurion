@@ -8,6 +8,8 @@ export type DegradationCode =
   | "model_validation_insufficient"
   | "model_quality_insufficient"
   | "model_baseline_underperforming"
+  | "ml_engine_timeout"
+  | "ml_engine_unavailable"
   // The API may add codes; an unknown one is shown with the message it came with.
   | (string & {});
 
@@ -64,8 +66,10 @@ export interface PredictionEvaluation {
   beats_no_change: boolean | null;
   /** The share of days the 80% range is designed to hold. */
   range_level: number;
-  /** The share of past forecast days that ended inside each range. */
+  /** The share of past forecast days that ended inside each range, counting every day. */
   range_held: number | null;
+  /** The same on the last day alone, the day that the headline names. Null when `range_held` is. */
+  range_held_last_day: number | null;
   range_held_50: number | null;
   range_held_95: number | null;
   range_verdict: RangeVerdict;
@@ -204,7 +208,10 @@ export interface QuoteRange {
   upper: number;
   lower_pct: number;
   upper_pct: number;
+  /** The share of past days inside the range, counting every day of every test. */
   held: number | null;
+  /** The same on `until` alone. Null when `held` is. */
+  held_last_day: number | null;
   independent_windows: number | null;
   verdict: RangeVerdict;
 }

@@ -13,7 +13,7 @@ export function Masthead({ children }: { children?: React.ReactNode }) {
   const { gutter } = useLayout();
   return (
     <View style={{ paddingTop: insets.top, paddingHorizontal: gutter }}>
-      <View style={styles.brand} role="img" aria-label="Aurion">
+      <View style={styles.brand} accessible role="img" aria-label="Aurion">
         <AurionSymbol size={22} />
         <Wordmark height={20} />
       </View>

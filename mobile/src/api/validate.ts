@@ -1,7 +1,8 @@
 // Checks answers against the API contract before anything is drawn.
 //
 // A forecast that is incomplete or contradicts itself is refused, never repaired: a number that
-// Aurion made up would look exactly like one it was sent. Same rules as frontend/js/contract.js.
+// Aurion made up would look exactly like one it was sent. Same rules as frontend/js/contract.js, and
+// one more: a history of at least two closes, because a chart without a line says nothing.
 
 import type {
   PredictResponse,
@@ -32,8 +33,13 @@ const isNumber = (value: unknown): value is number => typeof value === "number" 
 const isPrice: Check = (value) => isNumber(value) && value > 0;
 const isShare: Check = (value) => isNumber(value) && value >= 0 && value <= 1;
 const isCount: Check = (value) => isNumber(value) && Number.isInteger(value) && value >= 0;
+const isHorizon: Check = (value) => isCount(value) && value !== 0;
+/** Equal apart from what rounding on the way can do to the last digits. */
+const isEqual = (first: number, second: number) => Math.abs(first - second) <= 1e-9 * Math.abs(second);
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
-const isDay: Check = (value) => isText(value) && ISO_DATE.test(value);
+/** A day that exists: "2026-02-30" has the right form and is refused as well. */
+const isDay: Check = (value) => isText(value) && ISO_DATE.test(value)
+  && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
 const isMoment: Check = (value) => isText(value) && Number.isFinite(Date.parse(value));
 const isFlag: Check = (value) => typeof value === "boolean";
 const orNull = (check: Check): Check => (value) => value === null || value === undefined || check(value);
@@ -60,9 +66,7 @@ function demandRising(points: Payload[], path: string): void {
 }
 
 function demandForecast(points: unknown, horizon: number): void {
-  if (!Array.isArray(points) || points.length === 0 || points.length !== horizon) {
-    throw new ContractError("forecast");
-  }
+  if (!Array.isArray(points) || points.length !== horizon) throw new ContractError("forecast");
   const fields = { date: isDay, ...Object.fromEntries(EDGES.map((name) => [name, isPrice])) };
   points.forEach((point, index) => {
     const day = demand(point, fields, `forecast[${index}]`);
@@ -70,6 +74,21 @@ function demandForecast(points: unknown, horizon: number): void {
     if (!nested) throw new ContractError(`forecast[${index}]: ranges do not nest`);
   });
   demandRising(points, "forecast");
+}
+
+/** The headline shows the summary, the figure and the table show the last day. */
+function demandSummary(value: unknown, lastDay: Payload): void {
+  const { range_low: low, range_high: high } = demand(value, {
+    expected_price: isPrice,
+    expected_return_pct: isNumber,
+    range_low: isPrice,
+    range_high: isPrice,
+    range_low_pct: isNumber,
+    range_high_pct: isNumber,
+  }, "summary");
+  if (!isEqual(Number(low), Number(lastDay.lower)) || !isEqual(Number(high), Number(lastDay.upper))) {
+    throw new ContractError("summary: not the range of the last day");
+  }
 }
 
 function demandEvaluation(value: unknown): void {
@@ -81,14 +100,14 @@ function demandEvaluation(value: unknown): void {
     range_level: isShare,
     range_verdict: isVerdict,
     range_held: orNull(isShare),
+    range_held_last_day: orNull(isShare),
     range_held_50: orNull(isShare),
     range_held_95: orNull(isShare),
     validation_windows: orNull(isCount),
     independent_windows: orNull(isCount),
   }, "evaluation");
-  if (evaluation.range_verdict !== "untested" && !isShare(evaluation.range_held)) {
-    throw new ContractError("evaluation.range_held");
-  }
+  if (evaluation.range_verdict === "untested") return;
+  demand(evaluation, { range_held: isShare, range_held_last_day: isShare }, "evaluation");
 }
 
 const isScore = shape({
@@ -137,7 +156,7 @@ const RESPONSE_FIELDS: Fields = {
   native_currency: isText,
   display_currency: isText,
   generated_at: isMoment,
-  horizon_days: isCount,
+  horizon_days: isHorizon,
   engine_requested: oneOf("stat", "ml"),
   engine_used: oneOf("stat", "ml", "stat_fallback"),
   degraded: isFlag,
@@ -165,14 +184,7 @@ export function readPrediction(payload: unknown, horizon?: number): PredictRespo
   demandRising(history, "history");
   demandForecast(response.forecast, Number(response.horizon_days));
   demand(response.stats, { last_close: isPrice, daily_volatility_pct: isNumber }, "stats");
-  demand(response.summary, {
-    expected_price: isPrice,
-    expected_return_pct: isNumber,
-    range_low: isPrice,
-    range_high: isPrice,
-    range_low_pct: isNumber,
-    range_high_pct: isNumber,
-  }, "summary");
+  demandSummary(response.summary, (response.forecast as Payload[])[Number(response.horizon_days) - 1]);
   demandEvaluation(response.evaluation);
   demandExplanation(response.explanation, Number(response.horizon_days));
   demand(response.source, {
@@ -186,12 +198,15 @@ export function readPrediction(payload: unknown, horizon?: number): PredictRespo
   return payload as PredictResponse;
 }
 
-const isNestedRange: Check = (value) => {
+const isQuoteRange: Check = (value) => {
   const complete = shape({
-    until: isDay, lower: isPrice, upper: isPrice, lower_pct: isNumber, upper_pct: isNumber,
-    held: orNull(isShare), verdict: isVerdict,
+    horizon_days: isHorizon, until: isDay, lower: isPrice, upper: isPrice, lower_pct: isNumber, upper_pct: isNumber,
+    held: orNull(isShare), held_last_day: orNull(isShare), independent_windows: orNull(isCount), verdict: isVerdict,
   })(value);
-  return complete && Number((value as Payload).lower) <= Number((value as Payload).upper);
+  if (!complete) return false;
+  const range = value as Payload;
+  return Number(range.lower) <= Number(range.upper)
+    && (range.verdict === "untested" || (isShare(range.held) && isShare(range.held_last_day)));
 };
 
 export const isQuote = (value: unknown): value is Quote => shape({
@@ -204,7 +219,7 @@ export const isQuote = (value: unknown): value is Quote => shape({
   last_close: isPrice,
   as_of: isDay,
   spark: listOf(isPrice),
-  range: isNestedRange,
+  range: isQuoteRange,
   conditions: orNull(isConditions),
   stale: isFlag,
 })(value);

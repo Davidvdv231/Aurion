@@ -21,6 +21,8 @@ import { TextToggle } from "@/components/TextToggle";
 import { WatchButton } from "@/components/WatchButton";
 import { useMessages } from "@/context/MessageContext";
 import { useSettings } from "@/context/SettingsContext";
+import { useWatchlist } from "@/context/WatchlistContext";
+import type { ForecastState } from "@/hooks/forecastState";
 import { useForecast } from "@/hooks/useForecast";
 import { useLayout } from "@/hooks/useLayout";
 import { usePull } from "@/hooks/usePull";
@@ -29,9 +31,10 @@ import { DAYS_AHEAD, type ForecastParams } from "@/navigation/links";
 import type { RootStackParamList } from "@/navigation/types";
 import { makeStyles } from "@/theme/theme";
 import { day, days, moment, price } from "@/utils/format";
-import { progressText, SLOW } from "@/utils/progress";
+import { progressText } from "@/utils/progress";
 import { shareForecast } from "@/utils/share";
-import { assetName, midpointWords, spoken } from "@/utils/words";
+import { shownSymbol } from "@/utils/symbols";
+import { assetName, midpointWords, missingClose, spoken, STILL_WORKING } from "@/utils/words";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Forecast">;
 
@@ -49,7 +52,7 @@ export function AssetDetailScreen({ route, navigation }: Props) {
   const forecast = useForecast(query);
   const { shown, isWorking, error, refresh } = forecast;
   const isSlow = useSlowly(isWorking);
-  const pull = usePull(isWorking, refresh);
+  const pull = usePull(refresh);
   const answer = shown?.forecast ?? null;
   const name = answer ? assetName(answer) : params.name ?? symbol;
 
@@ -57,14 +60,14 @@ export function AssetDetailScreen({ route, navigation }: Props) {
     // "INGA" was answered as "INGA.AS": the address and the watchlist should say so too.
     if (answer && answer.symbol !== symbol && shown?.query.symbol === symbol) navigation.setParams({ symbol: answer.symbol });
   }, [answer, shown, symbol, navigation]);
-  useHeaderActions(navigation, params, name, answer);
+  useHeaderActions(navigation, params, name, forecast);
 
   const change = useCallback((changes: Partial<ForecastParams>) => navigation.setParams(changes), [navigation]);
   const changeCurrency = useCallback((next: DisplayCurrency) => {
     void settings.change({ currency: next });
     navigation.setParams({ currency: undefined });
   }, [settings, navigation]);
-  const progress = isWorking && isSlow ? SLOW : progressText(forecast);
+  const progress = isWorking && isSlow ? STILL_WORKING : progressText(forecast);
   return (
     <Page pull={pull} forecast={answer}>
       {(scrolling) => (
@@ -137,8 +140,14 @@ function Page({ pull, forecast, children }: PageProps) {
   );
 }
 
-function useHeaderActions(navigation: Props["navigation"], params: ForecastParams, name: string, forecast: PredictResponse | null) {
+/** Answers that say the asset is not there, so there is nothing to keep an eye on. */
+const NOT_THERE = ["not_found", "wrong_asset_type"];
+
+function useHeaderActions(navigation: Props["navigation"], params: ForecastParams, name: string, { shown, error }: ForecastState) {
   const show = useMessages();
+  const { isWatched } = useWatchlist();
+  const forecast = shown?.forecast ?? null;
+  const canWatch = isWatched(params) || forecast !== null || !NOT_THERE.includes(error?.code ?? "");
   useLayoutEffect(() => {
     const share = async () => {
       if (!forecast) return;
@@ -150,19 +159,21 @@ function useHeaderActions(navigation: Props["navigation"], params: ForecastParam
       title: params.symbol,
       headerRight: () => (
         <View style={{ flexDirection: "row" }}>
-          <WatchButton assetType={params.assetType} symbol={params.symbol} name={name} />
+          {canWatch && <WatchButton assetType={params.assetType} symbol={params.symbol} name={name} />}
           {forecast && <IconButton icon="share" label={`Share the forecast for ${name}`} onPress={share} testID="share" />}
         </View>
       ),
     });
-  }, [navigation, params, name, forecast, show]);
+  }, [navigation, params, name, forecast, canWatch, show]);
 }
 
 function Identity({ name, symbol, forecast }: { name: string; symbol: string; forecast: PredictResponse | null }) {
+  const missing = forecast && missingClose(forecast);
   return (
     <View>
       <Heading level={1}>
-        {name}{name !== symbol && <Copy size="title" tone="ink2">{`  ${symbol}`}</Copy>}
+        {name === symbol ? shownSymbol(symbol) : name}
+        {name !== symbol && <Copy size="title" tone="ink2">{`  ${shownSymbol(symbol)}`}</Copy>}
       </Heading>
       {forecast && (
         <Copy tone="ink2" tabular testID="close-line">
@@ -170,6 +181,7 @@ function Identity({ name, symbol, forecast }: { name: string; symbol: string; fo
           {` on ${day(forecast.source.as_of)}.${forecast.exchange ? ` ${forecast.exchange}.` : ""}`}
         </Copy>
       )}
+      {missing && <Copy size="small" tone="ink2" testID="missing-close">{missing}</Copy>}
     </View>
   );
 }

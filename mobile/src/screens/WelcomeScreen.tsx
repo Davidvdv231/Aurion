@@ -40,7 +40,7 @@ export function WelcomeScreen({ navigation }: NativeStackScreenProps<RootStackPa
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={[styles.brand, side]} role="img" aria-label="Aurion">
+        <View style={[styles.brand, side]} accessible role="img" aria-label="Aurion">
           <AurionSymbol size={22} />
           <Wordmark height={20} />
         </View>
@@ -52,7 +52,7 @@ export function WelcomeScreen({ navigation }: NativeStackScreenProps<RootStackPa
             {HEADLINE.join("\n")}
           </Heading>
           <Copy>
-            Aurion says how far a price could move, and on how many past days a range like that held. It is built to hold on 80 of 100.
+            Aurion says how far a price could move, and how often a range like that held in tests. It is built to hold 8 times in 10.
           </Copy>
         </View>
         <View>

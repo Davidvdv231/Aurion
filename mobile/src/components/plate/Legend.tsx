@@ -6,7 +6,7 @@ import type { SimilarPeriod } from "@/api/types";
 import { Copy } from "@/components/Copy";
 import { dashFor } from "@/figure/scale";
 import { makeStyles, useTheme } from "@/theme/theme";
-import { share, shortDay } from "@/utils/format";
+import { shortDay } from "@/utils/format";
 
 const KEY = { width: 42, height: 14 };
 const TONES = [0.16, 0.38, 0.64, 0.92];
@@ -16,14 +16,12 @@ export function Legend({ held, picked }: { held: number | null; picked: SimilarP
   const styles = useStyles();
   const { colors } = useTheme();
   const middle = `M0 ${KEY.height / 2}h${KEY.width}`;
-  const edge = held === null
-    ? "Edge of the range, dotted because it could not be tested"
-    : `Edge of the range, inked for ${share(held)} of its length: the share of test days on which it held`;
+  const edge = held === null ? "Edge of the range, dotted because it has not been tested" : "Edge of the range";
   const { pattern, offset } = dashFor(KEY.width, held, KEY.width / 3);
   const entries = [
     { text: "Daily closing prices", mark: <Path d={middle} stroke={colors.ink} strokeWidth={2} /> },
     {
-      text: "The denser the ink, the more likely a price is on that day",
+      text: "The stronger the ink, the more likely a price is on that day",
       mark: TONES.map((tone, index) => (
         <Rect key={tone} x={index * 10.5} y={1} width={9.5} height={12} fill={colors.ink} fillOpacity={tone} />
       )),

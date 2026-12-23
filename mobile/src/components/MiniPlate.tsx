@@ -13,7 +13,7 @@ interface MiniPlateProps {
   height: number;
 }
 
-/** 30 days of closes and the range over the next 30, small. The row says the same in words. */
+/** The last closes and the range over the next 30 days, small. The row says the same in words. */
 export const MiniPlate = memo(function MiniPlate({ quote, width, height }: MiniPlateProps) {
   const styles = useStyles();
   const { colors } = useTheme();

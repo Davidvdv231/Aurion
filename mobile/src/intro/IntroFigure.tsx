@@ -52,7 +52,7 @@ export function IntroFigure({ width, height }: { width: number; height: number }
     return { layout: drawn, ...insideAndOutside(drawn, [BASE, ...after], replay.lower[80].map(level)) };
   }, [width, height]);
   return (
-    <View style={[styles.plate, { width, height }]} role="img" aria-label="A chart of an S&P 500 fund in early 2020. The price falls out of the range two trading days after it was drawn and ends far below it.">
+    <View style={[styles.plate, { width, height }]} accessible role="img" aria-label="A chart of an S&P 500 fund in early 2020. The price falls out of the range two trading days after it was drawn and ends far below it.">
       <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
         <Path d={layout.crosses} stroke={colors.rule} strokeWidth={1} />
         <InkLayers ink={layout.ink} />
