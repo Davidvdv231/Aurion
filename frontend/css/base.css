@@ -694,13 +694,44 @@ main {
 }
 
 /* Placeholders */
+.ghost,
+.ghost-text {
+  --ghost: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+
 .ghost {
   display: inline-block;
   max-width: 100%;
   height: 0.72em;
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  background: var(--ghost);
   vertical-align: baseline;
+}
+
+/* One bar for each line that the sentence takes. */
+.ghost-text::before {
+  content: attr(data-room);
+  border-radius: var(--radius);
+  background: linear-gradient(var(--ghost), var(--ghost)) center / 100% 0.72em no-repeat;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  color: transparent;
+}
+
+/* Keeps room for a sentence of the usual length, also when a shorter one takes its place. */
+.roomy {
+  display: grid;
+}
+
+.roomy > *,
+.roomy::after {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.roomy::after {
+  content: attr(data-room);
+  visibility: hidden;
 }
 
 @media (max-width: 900px) {

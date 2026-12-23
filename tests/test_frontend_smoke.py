@@ -35,6 +35,7 @@ CHROMIUM_EXECUTABLE = os.environ.get("AURION_CHROMIUM_EXECUTABLE") or None
 expect.set_options(timeout=15_000)
 
 PHONE = {"width": 375, "height": 812}
+SMALL_PHONE = {"width": 360, "height": 800}
 DESKTOP = {"width": 1440, "height": 900}
 FORECASTS = {
     "XCN-USD": "predict-crypto",
@@ -1815,8 +1816,10 @@ def test_names_landmarks_contrast_and_targets(new_page, view, theme) -> None:
     assert page.evaluate(AUDIT) == []
 
 
-@pytest.mark.parametrize("viewport", [PHONE, DESKTOP], ids=["phone", "desktop"])
-@pytest.mark.parametrize("view", ["market", "asset"])
+@pytest.mark.parametrize(
+    "viewport", [SMALL_PHONE, PHONE, DESKTOP], ids=["small-phone", "phone", "desktop"]
+)
+@pytest.mark.parametrize("view", ["market", "asset", "#/crypto/XCN-USD", "#/stock/XTRD"])
 def test_nothing_moves_when_the_data_arrives(new_page, view, viewport) -> None:
     page = new_page(viewport=viewport)
     api = Api(page)
@@ -1829,16 +1832,20 @@ def test_nothing_moves_when_the_data_arrives(new_page, view, viewport) -> None:
           for (const entry of list.getEntries()) if (!entry.hadRecentInput) window.shift += entry.value;
         }).observe({ type: "layout-shift", buffered: true });
     """)
-    _open(page, VIEWS[view])
+    _open(page, VIEWS.get(view, view))
     page.evaluate("() => document.fonts.ready.then(() => true)")
     page.wait_for_timeout(600)
     _arrived(page, waiting)
     asked = api.requests(held_back)[-1]
     answer = api._quotes(asked) if view == "market" else _forecast_for(asked)
+    at_start = page.evaluate("() => window.shift")
     waiting[-1].fulfill(status=200, content_type="application/json", body=json.dumps(answer))
     expect(page.locator(".figure[data-state='ready']").first).to_be_visible()
     page.wait_for_timeout(600)
-    assert page.evaluate("() => window.shift") < 0.05
+    in_all = page.evaluate("() => window.shift")
+    assert in_all < 0.05
+    # On a phone, one line of text too many already moves the page by more than this.
+    assert in_all - at_start < 0.02
 
 
 def test_paper_gets_the_forecast_without_the_controls(page, api) -> None:

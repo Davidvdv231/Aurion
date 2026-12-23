@@ -38,6 +38,12 @@ export function put(element, ...children) {
 /** A block where text will come. */
 export const ghost = (width) => h("span", { class: "ghost", style: { width } });
 
+/**
+ * The same for a sentence. One of the usual length wraps as the real one will, at every width and
+ * with every font. The stylesheet draws it, so nobody reads, hears or copies it.
+ */
+export const ghostText = (usual) => h("span", { class: "ghost-text", "data-room": usual, "aria-hidden": "true" });
+
 export function reducedMotion() {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
