@@ -219,7 +219,6 @@
 }
 
 .close-line {
-  min-height: 1.5em;
   color: var(--ink2);
   font-variant-numeric: tabular-nums;
 }
@@ -295,12 +294,14 @@
 }
 
 .statement-note {
+  margin-top: var(--space-3);
+  color: var(--ink2);
+}
+
+.working-line {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 1.5em;
-  margin-top: var(--space-3);
-  color: var(--ink2);
 }
 
 /* Still readable: the ink keeps more than 4.5:1 on the page. */
@@ -310,11 +311,6 @@
 
 .statement-block[data-state="updating"] .statement-note {
   color: var(--ink);
-}
-
-/* Room for the text to come, so the chart below stays where it is. */
-.record[data-state="waiting"] {
-  min-height: 176px;
 }
 
 .record-title {
@@ -747,10 +743,6 @@
     min-height: 3.12em;
   }
 
-  .record[data-state="waiting"] {
-    min-height: 216px;
-  }
-
   .settings {
     gap: var(--space-2);
   }
@@ -778,7 +770,8 @@
 }
 
 @media (forced-colors: active) {
-  .ghost {
+  .ghost,
+  .ghost-text {
     forced-color-adjust: none;
   }
 

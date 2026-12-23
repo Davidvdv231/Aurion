@@ -6,7 +6,7 @@ import { createChecks } from "../components/checks.js";
 import { createFailure } from "../components/failure.js";
 import { createNotice } from "../components/notice.js";
 import { createWatchButton } from "../components/watch-button.js";
-import { h, put } from "../dom.js";
+import { ghost, h, put } from "../dom.js";
 import { mayUseSavedCopy } from "../failures.js";
 import { answeredRoute, loadForecast, recentForecast, savedAnswer } from "../forecast-data.js";
 import { currencyName, days, moment, price, shortDay } from "../format.js";
@@ -19,6 +19,8 @@ import { createDaysChoice, createRecord, createSettings, createStatement } from 
 
 const SLOW_AFTER = 5000;
 const MAX_SUGGESTIONS = 3;
+// Holds the room for the real one.
+const USUAL_CLOSE = "Closed at $0,000.00 on 00 Dec 0000.";
 
 const isSameQuestion = (first, second) => formatRoute(first) === formatRoute(second);
 
@@ -89,7 +91,7 @@ class AssetView {
   #failure = null;
   #details = null;
   #title = h("h1", { tabindex: "-1" });
-  #close = h("p", { class: "close-line" });
+  #close = h("p", { class: "close-line roomy" });
   #watch = h("div", {});
   #watched = null;
   #notices = h("div", { class: "wrap notices" });
@@ -223,7 +225,8 @@ class AssetView {
     }
     put(this.#notices);
     this.#reveal(true);
-    put(this.#close, h("span", { class: "ghost", style: { width: "30ch" } }));
+    this.#close.dataset.room = this.#route.assetType === "crypto" ? USUAL_CLOSE : `${USUAL_CLOSE} New York.`;
+    put(this.#close, h("span", {}, ghost("30ch")));
     this.#statement.wait("Collecting prices and testing the range.");
     this.#record.wait();
     this.#bookmark(knownName(this.#route));
@@ -284,8 +287,8 @@ class AssetView {
   #sayClose(forecast) {
     const exchange = forecast.exchange ? `. ${forecast.exchange}.` : ".";
     const missing = missingClose(forecast);
-    put(this.#close, "Closed at ", h("b", {}, price(forecast.stats.last_close, forecast.display_currency)),
-      ` on ${shortDay(forecast.source.as_of)}${exchange}`, missing && [" ", h("span", { class: "sub close-note" }, missing)]);
+    put(this.#close, h("span", {}, "Closed at ", h("b", {}, price(forecast.stats.last_close, forecast.display_currency)),
+      ` on ${shortDay(forecast.source.as_of)}${exchange}`, missing && [" ", h("span", { class: "sub close-note" }, missing)]));
   }
 
   #fail(error, route) {

@@ -4,7 +4,7 @@ import { announce } from "../announce.js";
 import { createChoice } from "../components/choice.js";
 import { createFigureSlot } from "../components/figure-slot.js";
 import { symbol } from "../components/icons.js";
-import { ghost, h, put } from "../dom.js";
+import { ghost, ghostText, h, put } from "../dom.js";
 import { currencyName, sentence } from "../format.js";
 import { showMessage } from "../messages.js";
 import { CURRENCIES, DAYS_AHEAD, NATIVE } from "../router.js";
@@ -13,21 +13,31 @@ import { midpointWords, odds, record, statement } from "../words.js";
 const COPIED_FOR = 2500;
 const NO_COPY = "The link could not be copied. Copy it from the address bar.";
 
+// Sentences of the usual length. They hold the room for the real ones.
+const USUAL_ODDS = "Built to hold 8 times in 10. It runs from 00.0% below to 00.0% above the last close.";
+const USUAL_RECORD = {
+  title: "In tests, the price ended inside 00 times in 100",
+  detail: "The range is built for 80. Counting every day on the way there, the price was inside on 00 of 100. The difference from 80 can be luck.",
+  basis: "000 past forecasts, but they overlap: only 00 fit side by side.",
+};
+
+const working = (text) => h("span", { class: "working-line" }, symbol("working"), text);
+
 /** The headline and the line under it. */
 export function createStatement() {
   const headline = h("h2", { class: "statement", "data-testid": "statement" });
-  const note = h("p", { class: "statement-note", "data-testid": "statement-note" });
+  const note = h("p", { class: "statement-note roomy", "data-room": USUAL_ODDS, "data-testid": "statement-note" });
   const element = h("div", { class: "statement-block" }, headline, note);
   return {
     element,
     wait(text) {
       put(headline, h("span", { class: "visually-hidden" }, "The range is on its way"), h("span", { class: "line" }, ghost("88%")), h("span", { class: "line" }, ghost("52%")));
-      put(note, symbol("working"), text);
+      put(note, working(text));
     },
     /** Say what is happening while the earlier answer stays in place. */
     updating(text) {
       element.dataset.state = "updating";
-      put(note, symbol("working"), text);
+      put(note, working(text));
     },
     show(forecast) {
       delete element.dataset.state;
@@ -36,7 +46,7 @@ export function createStatement() {
       put(headline,
         h("span", { class: "line" }, h("span", { class: "keep" }, `Between ${low}`), " ", h("span", { class: "keep" }, `and ${high}`)), " ",
         h("span", { class: "line keep" }, `on ${date}`));
-      put(note, odds(forecast));
+      put(note, h("span", {}, odds(forecast)));
     },
   };
 }
@@ -68,9 +78,9 @@ export function createRecord() {
     element,
     wait() {
       element.dataset.state = "waiting";
-      put(title, ghost("22ch"));
-      put(detail, ghost("100%"), ghost("100%"), ghost("40%"));
-      put(basis, ghost("80%"));
+      put(title, ghostText(USUAL_RECORD.title));
+      put(detail, ghostText(USUAL_RECORD.detail));
+      put(basis, ghostText(USUAL_RECORD.basis));
     },
     show(evaluation) {
       delete element.dataset.state;
