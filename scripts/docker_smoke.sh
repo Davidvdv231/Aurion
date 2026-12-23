@@ -12,10 +12,10 @@ echo "=== Aurion Docker Smoke Test ==="
 
 # Build and start
 echo "[1/5] Building containers..."
-docker-compose -f "$COMPOSE_FILE" build --quiet
+docker compose -f "$COMPOSE_FILE" build --quiet
 
 echo "[2/5] Starting services..."
-docker-compose -f "$COMPOSE_FILE" up -d
+docker compose -f "$COMPOSE_FILE" up -d
 
 # Wait for health
 echo "[3/5] Waiting for API to become healthy..."
@@ -25,8 +25,8 @@ until curl -sf "$BASE_URL/api/health" > /dev/null 2>&1; do
     elapsed=$((elapsed + 2))
     if [ "$elapsed" -ge "$TIMEOUT" ]; then
         echo "FAIL: API did not become healthy within ${TIMEOUT}s"
-        docker-compose -f "$COMPOSE_FILE" logs api
-        docker-compose -f "$COMPOSE_FILE" down
+        docker compose -f "$COMPOSE_FILE" logs api
+        docker compose -f "$COMPOSE_FILE" down
         exit 1
     fi
 done
@@ -71,7 +71,7 @@ print('  ✓ Response structure valid')
 
 # Cleanup
 echo "[5/5] Stopping services..."
-docker-compose -f "$COMPOSE_FILE" down
+docker compose -f "$COMPOSE_FILE" down
 
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed ==="

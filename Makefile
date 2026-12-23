@@ -31,13 +31,13 @@ lock:
 
 # Docker
 docker-build:
-	docker-compose -f infra/docker-compose.yml build
+	docker compose -f infra/docker-compose.yml build
 
 docker-run:
-	docker-compose -f infra/docker-compose.yml up
+	docker compose -f infra/docker-compose.yml up
 
 docker-down:
-	docker-compose -f infra/docker-compose.yml down
+	docker compose -f infra/docker-compose.yml down
 
 # Smoke test (requires running server)
 smoke-test:
