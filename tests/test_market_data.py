@@ -707,6 +707,15 @@ def test_a_coin_is_found_by_its_own_code(typed: str) -> None:
     assert "UNI-USD" not in candidate_symbols(typed, "crypto")
 
 
+def test_a_pair_against_tether_is_the_coin_itself() -> None:
+    # The apps add -USD to what is typed as a coin, so BTCUSDT arrives as BTCUSDT-USD.
+    assert candidate_symbols("BTCUSDT-USD", "crypto") == ["BTCUSDT-USD", "BTC-USD"]
+    assert candidate_symbols("SUIUSDT-USD", "crypto")[-1] == "SUI20947-USD"
+    # The names of these end in the same letters, but they are coins of their own.
+    assert candidate_symbols("USDT-USD", "crypto") == ["USDT-USD"]
+    assert candidate_symbols("PYUSD-USD", "crypto") == ["PYUSD-USD"]
+
+
 @pytest.mark.parametrize(("name", "symbol"), [("LITECOIN", "LTC-USD"), ("POLKADOT", "DOT-USD")])
 def test_a_coin_stays_in_the_list_while_its_name_is_typed(name: str, symbol: str) -> None:
     # Regression: LIT and POL are codes of other coins, and typing them emptied the list.

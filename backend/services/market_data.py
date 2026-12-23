@@ -101,7 +101,10 @@ def _stock_spellings(symbol: str) -> list[str]:
 
 def _crypto_spellings(symbol: str) -> list[str]:
     if "-" in symbol:
-        return [CRYPTO_EXACT_ALIASES.get(symbol, symbol)]
+        pair = symbol.removesuffix("USDT-USD")
+        # BTCUSDT-USD is how the apps send "BTCUSDT". Yahoo has only BTC-USD.
+        spellings = [symbol, f"{pair}-USD"] if pair not in ("", symbol) else [symbol]
+        return [CRYPTO_EXACT_ALIASES.get(spelling, spelling) for spelling in spellings]
     codes = [
         symbol[: -len(quote)]
         for quote in ("USDT", "USD")
