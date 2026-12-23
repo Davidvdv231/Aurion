@@ -16,6 +16,7 @@ from backend.services.trading_calendar import (
     Exchange,
     easter_sunday,
     exchange_for,
+    finished_sessions_after,
     is_bar_complete,
     is_session,
     next_sessions,
@@ -78,6 +79,12 @@ def test_forecast_dates_skip_christmas_and_new_year() -> None:
     ]
 
 
+def test_an_index_rests_when_its_exchange_does() -> None:
+    # Regression: the S&P 500 got a forecast for Christmas Day.
+    sessions = next_sessions(date(2026, 12, 23), 2, "stock", exchange_for("^GSPC", "stock"))
+    assert [day.date().isoformat() for day in sessions] == ["2026-12-24", "2026-12-28"]
+
+
 def test_crypto_trades_every_day() -> None:
     sessions = next_sessions(date(2026, 12, 24), 3, "crypto")
     assert [day.date().isoformat() for day in sessions] == [
@@ -100,7 +107,10 @@ def test_unknown_exchange_falls_back_to_weekdays() -> None:
         ("SHEL.L", "stock", LONDON),
         ("shel.l", "stock", LONDON),
         ("7203.T", "stock", None),
-        ("^FTSE", "stock", None),
+        ("^FTSE", "stock", LONDON),
+        ("^GSPC", "stock", NEW_YORK),
+        ("^AEX", "stock", AMSTERDAM),
+        ("^N225", "stock", None),
         ("BTC-USD", "crypto", None),
     ],
 )
@@ -135,3 +145,26 @@ def test_unknown_exchange_waits_until_the_day_is_over_everywhere() -> None:
     assert is_bar_complete(
         date(2026, 12, 22), "stock", None, datetime(2026, 12, 23, 13, tzinfo=timezone.utc)
     )
+
+
+@pytest.mark.parametrize(
+    ("last_day", "symbol", "now", "expected"),
+    [
+        ("2026-12-21", "^GSPC", "2026-12-23T04:00:00+00:00", ["2026-12-22"]),
+        ("2026-12-21", "AAPL", "2026-12-22T21:05:00+00:00", []),
+        # Christmas and a weekend: nothing is missing on Monday morning.
+        ("2026-12-24", "AAPL", "2026-12-28T12:00:00+00:00", []),
+        ("2026-12-18", "ASML.AS", "2026-12-23T04:00:00+00:00", ["2026-12-21", "2026-12-22"]),
+        # Aurion does not know when Tokyo rests, so it cannot say that a day is missing.
+        ("2026-12-18", "7203.T", "2026-12-23T04:00:00+00:00", []),
+        ("2026-12-24", "AAPL", "2026-12-24T12:00:00+00:00", []),
+    ],
+)
+def test_finished_sessions_after_the_last_close(last_day, symbol, now, expected) -> None:
+    sessions = finished_sessions_after(
+        date.fromisoformat(last_day),
+        "stock",
+        exchange_for(symbol, "stock"),
+        datetime.fromisoformat(now),
+    )
+    assert [day.date().isoformat() for day in sessions] == expected

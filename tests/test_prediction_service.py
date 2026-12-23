@@ -29,8 +29,9 @@ from backend.errors import ServiceError
 from backend.models import PredictRequest, PredictResponse
 from backend.runtime import BlockingTaskRunner
 from backend.services.cache import CacheBackend
-from backend.services.context import ServiceContext
+from backend.services.context import DOWNLOADS_KEPT_FREE, ServiceContext
 from backend.services.prediction import build_prediction_response
+from backend.services.quotes import build_quotes
 from backend.services.single_flight import SingleFlight
 
 
@@ -51,7 +52,7 @@ def service_settings(**changes: Any) -> Settings:
         rate_limit_max_requests_stat=30,
         rate_limit_max_requests_predict=30,
         rate_limit_max_requests_search=60,
-        rate_limit_max_requests_quotes=30,
+        rate_limit_max_assets_quotes=240,
         rate_limit_fail_open=True,
         redis_url="",
         redis_prefix="test",
@@ -68,9 +69,9 @@ def service_settings(**changes: Any) -> Settings:
 def run_in_context(work, settings: Settings | None = None):
     """Run `work(context)` in an event loop with real thread pools and an empty cache."""
     settings = settings or service_settings()
-    provider, compute = (
-        BlockingTaskRunner(max_workers=settings.executor_max_workers) for _ in range(2)
-    )
+    workers = settings.executor_max_workers
+    provider = BlockingTaskRunner(max_workers=workers, kept_free=DOWNLOADS_KEPT_FREE)
+    compute = BlockingTaskRunner(max_workers=workers)
 
     async def run():
         return await work(
@@ -446,6 +447,79 @@ def test_identical_requests_share_one_download_and_one_comparison(monkeypatch) -
     responses = run_in_context(eight_at_once)
     assert len(responses) == 8
     assert (len(downloads), len(comparisons)) == (1, 1)
+
+
+def test_concurrent_requests_keep_their_own_horizon_and_engine(monkeypatch) -> None:
+    def slow_model(close, _ohlcv, horizon):
+        time.sleep(0.2)
+        return model_answer(close, horizon, daily_drift=0.001)
+
+    use_prices(monkeypatch)
+    use_model(monkeypatch, slow_model)
+    asked = [(7, "stat"), (30, "stat"), (7, "ml"), (30, "ml")]
+
+    async def together(context):
+        requests = [
+            PredictRequest(symbol="AAPL", horizon=days, engine=name) for days, name in asked
+        ]
+        return await asyncio.gather(
+            *(build_prediction_response(request, context=context) for request in requests)
+        )
+
+    answers = run_in_context(together)
+    assert [(answer.horizon_days, answer.engine_requested) for answer in answers] == asked
+    assert [len(answer.forecast) for answer in answers] == [days for days, _ in asked]
+
+
+def test_forecast_does_not_wait_behind_market_rows(monkeypatch) -> None:
+    # Regression: rows for unknown symbols kept all threads busy and forecasts ended in 504.
+    release, series = threading.Event(), market_series(random_walk())
+    downloads: list[str] = []
+
+    def download(symbol, **_):
+        downloads.append(symbol)
+        # The rows hang; a forecast that also needs ROW11 has to get a thread of its own.
+        if symbol != "AAPL" and symbol != "ROW11":
+            release.wait(5)
+        return series
+
+    monkeypatch.setattr(FETCH_PRICES, download)
+    rows = [("stock", f"ROW{number}") for number in range(12)]
+
+    async def work(context):
+        market = asyncio.ensure_future(build_quotes(rows, 30, context))
+        await asyncio.sleep(0.05)
+        try:
+            for symbol in ("AAPL", "ROW11"):
+                request = PredictRequest(symbol=symbol)
+                await asyncio.wait_for(build_prediction_response(request, context=context), 3)
+            assert len(downloads) == 3, "one row at a time, and the two forecasts"
+        finally:
+            release.set()
+        assert len((await market).quotes) == 12
+
+    run_in_context(work)
+
+
+def test_market_row_joins_the_download_of_a_forecast(monkeypatch) -> None:
+    downloads = []
+
+    def slow_download(**_):
+        downloads.append(1)
+        time.sleep(0.1)
+        return market_series(random_walk())
+
+    monkeypatch.setattr(FETCH_PRICES, slow_download)
+
+    async def work(context):
+        request = PredictRequest(symbol="AAPL")
+        forecast = asyncio.ensure_future(build_prediction_response(request, context=context))
+        await asyncio.sleep(0.05)
+        await build_quotes([("stock", "AAPL")], 30, context)
+        await forecast
+
+    run_in_context(work)
+    assert len(downloads) == 1
 
 
 def test_hanging_downloads_do_not_block_an_asset_that_is_cached(monkeypatch) -> None:

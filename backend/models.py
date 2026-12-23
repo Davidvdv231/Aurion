@@ -204,8 +204,9 @@ class PredictRequest(ApiModel):
     def validate_display_currency(cls, value: str) -> str:
         normalized = value.strip().upper()
         if normalized != NATIVE_CURRENCY and normalized not in SUPPORTED_CURRENCIES:
+            # Without the value: it can be long, or hold text that cannot be sent back.
             raise ValueError(
-                f"Unsupported currency '{normalized}'. "
+                "Unsupported currency. "
                 f"Supported: {', '.join(sorted(SUPPORTED_CURRENCIES))}, {NATIVE_CURRENCY}"
             )
         return normalized

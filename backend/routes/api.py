@@ -336,7 +336,9 @@ async def quotes(
         assets = parse_assets(symbols)
     except ValueError as exc:
         raise _query_error("symbols", symbols, exc) from exc
-    await run_in_threadpool(_rate_limiter(request).enforce_quotes_limit, request=request)
+    await run_in_threadpool(
+        _rate_limiter(request).enforce_quotes_limit, request=request, assets=len(assets)
+    )
     return await build_quotes(assets, horizon, _context(request))
 
 
@@ -352,7 +354,7 @@ async def range_history(
         ticker = normalize_symbol(symbol)
     except ValueError as exc:
         raise _query_error("symbol", symbol, exc) from exc
-    await run_in_threadpool(_rate_limiter(request).enforce_quotes_limit, request=request)
+    await run_in_threadpool(_rate_limiter(request).enforce_quotes_limit, request=request, assets=1)
     return await build_range_history(ticker, asset_type, horizon, _context(request))
 
 

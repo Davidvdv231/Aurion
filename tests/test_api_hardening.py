@@ -38,6 +38,19 @@ def test_invalid_nonfinite_input_has_serializable_validation_error(client):
     assert "input" not in response.json()["error"]["details"]["issues"][0]
 
 
+@pytest.mark.parametrize("sent", ["\\ud800", "x" * 15_000], ids=["half a character", "long"])
+def test_unknown_currency_is_refused_without_repeating_it(client, sent):
+    # Regression: the message held the value, so half a character could not be sent back: 500.
+    response = client.post(
+        "/api/predict",
+        content=f'{{"symbol":"AAPL","display_currency":"{sent}"}}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert "Unsupported currency. Supported: AUD, " in response.text
+    assert "ud800" not in response.text and "xxx" not in response.text.lower()
+
+
 def test_top_assets_is_rate_limited_before_provider_work(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_MAX_REQUESTS_SEARCH", "1")
     monkeypatch.setattr("backend.routes.api.resolve_top_assets", lambda **_: ([], "catalog"))

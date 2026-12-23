@@ -28,6 +28,7 @@ from backend.runtime import BlockingTaskRunner  # noqa: E402
 from backend.services.context import ServiceContext  # noqa: E402
 from backend.services.market_series import STALE_WARNING, MarketSeries  # noqa: E402
 from backend.services.prediction import build_prediction_response  # noqa: E402
+from backend.services.price_checks import describe_missing_days  # noqa: E402
 from backend.services.quotes import build_quotes, build_range_history  # noqa: E402
 from backend.services.single_flight import SingleFlight  # noqa: E402
 
@@ -75,9 +76,21 @@ def _series(
     )
 
 
+def _without_a_close(*days: str) -> list[str]:
+    return describe_missing_days(pd.DatetimeIndex(days), pd.Timestamp(LAST_DAY))
+
+
 SERIES: dict[str, MarketSeries] = {
     "XMPL": _series("XMPL", "Example Industries", seed=12),
-    "XWLD": _series("XWLD", "Example Wild Holdings", seed=5, daily=0.02, wild_end=2.6),
+    "XWLD": _series(
+        "XWLD",
+        "Example Wild Holdings",
+        seed=5,
+        daily=0.02,
+        wild_end=2.6,
+        data_quality="patched",
+        data_warnings=_without_a_close("2026-12-22"),
+    ),
     "XTRD": _series("XTRD", "Example Trend Fund", seed=4, daily=0.006, drift=0.0022),
     "XNEW": _series("XNEW", "Example Newcomer", seed=8, days=130),
     "XPNC.L": _series(
@@ -88,7 +101,7 @@ SERIES: dict[str, MarketSeries] = {
         currency="GBP",
         quoted_as="GBp",
         data_quality="patched",
-        data_warnings=["Dropped 3 days without a closing price.", STALE_WARNING],
+        data_warnings=[*_without_a_close("2026-11-03", "2026-11-04", "2026-11-05"), STALE_WARNING],
         stale=True,
     ),
     "XCN-USD": _series(

@@ -180,11 +180,24 @@ EXCHANGE_BY_SUFFIX = {
     ".V": TORONTO,
 }
 
+# An index has a value on the days its shares trade.
+EXCHANGE_BY_INDEX = {
+    "^GSPC": NEW_YORK,
+    "^DJI": NEW_YORK,
+    "^IXIC": NEW_YORK,
+    "^AEX": AMSTERDAM,
+    "^FCHI": PARIS,
+    "^GDAXI": XETRA,
+    "^FTSE": LONDON,
+}
+
 
 def exchange_for(symbol: str, asset_type: AssetType) -> Exchange | None:
     """The exchange behind a Yahoo symbol, or None when Aurion has no calendar for it."""
-    if asset_type == "crypto" or symbol.startswith("^") or "=" in symbol:
+    if asset_type == "crypto" or "=" in symbol:
         return None
+    if symbol.startswith("^"):
+        return EXCHANGE_BY_INDEX.get(symbol.upper())
     _, dot, suffix = symbol.upper().rpartition(".")
     return EXCHANGE_BY_SUFFIX.get(f".{suffix}") if dot else NEW_YORK
 
@@ -213,6 +226,22 @@ def next_sessions(
         if is_session(day, exchange):
             sessions.append(day)
     return pd.DatetimeIndex(sessions)
+
+
+def finished_sessions_after(
+    last_day: date,
+    asset_type: AssetType,
+    exchange: Exchange | None = None,
+    now: datetime | None = None,
+) -> pd.DatetimeIndex:
+    """Trading days after `last_day` that are over. Empty when Aurion has no calendar for them."""
+    if asset_type == "stock" and exchange is None:
+        return pd.DatetimeIndex([])
+    today = (now or datetime.now(timezone.utc)).date()
+    sessions = next_sessions(last_day, max((today - last_day).days, 0), asset_type, exchange)
+    return pd.DatetimeIndex(
+        [day for day in sessions if is_bar_complete(day.date(), asset_type, exchange, now)]
+    )
 
 
 def is_bar_complete(

@@ -1,8 +1,9 @@
 """One Redis connection that knows when to leave Redis alone.
 
-A Redis that is down or slow costs every caller the full timeout. After one such failure the link
-answers at once with `RedisPaused` for a few seconds, then lets a single call find out whether Redis
-is back. Callers treat both as "no Redis right now" and carry on without it.
+A Redis that is down or slow costs every caller the full timeout. After a failed connection, or a
+second timeout in a row, the link answers at once with `RedisPaused` for a few seconds. Then it lets
+a single call find out whether Redis is back. Callers treat both as "no Redis right now". One late
+reply does not start the pause: for rate limits in production a pause means refusing everybody.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ logger = logging.getLogger("stock_predictor.redis")
 T = TypeVar("T")
 
 PAUSE_SECONDS: Final = 5.0
+TIMEOUTS_BEFORE_PAUSE: Final = 2
 
 
 class RedisPaused(RedisError):
@@ -86,6 +88,7 @@ class RedisLink:
         self._tracker = RedisFailureTracker(component)
         self._lock = Lock()
         self._try_again_at: float | None = None
+        self._timeouts_in_a_row = 0
 
     @property
     def available(self) -> bool:
@@ -98,8 +101,7 @@ class RedisLink:
         try:
             answer = command(self._client)
         except (RedisConnectionError, RedisTimeoutError) as exc:
-            with self._lock:
-                self._try_again_at = time.monotonic() + PAUSE_SECONDS
+            self._count_failure(timed_out=isinstance(exc, RedisTimeoutError))
             self._report(exc)
             raise
         except RedisError as exc:
@@ -108,6 +110,7 @@ class RedisLink:
             raise
         with self._lock:
             self._try_again_at = None
+            self._timeouts_in_a_row = 0
         self._tracker.record_success(logger)
         return answer
 
@@ -136,6 +139,14 @@ class RedisLink:
                 raise RedisPaused(f"Redis {self._component} failed a moment ago.")
             # This caller finds out; the others keep going without Redis until it knows.
             self._try_again_at = now + PAUSE_SECONDS
+
+    def _count_failure(self, *, timed_out: bool) -> None:
+        with self._lock:
+            if timed_out:
+                self._timeouts_in_a_row += 1
+                if self._timeouts_in_a_row < TIMEOUTS_BEFORE_PAUSE:
+                    return
+            self._try_again_at = time.monotonic() + PAUSE_SECONDS
 
     def _report(self, exc: Exception) -> None:
         self._tracker.record_failure(logger, exc)

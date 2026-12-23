@@ -120,7 +120,7 @@ async def _quote_or_failure(
 ) -> Quote | QuoteFailure:
     asset_type, symbol = asset
     try:
-        series = await load_history(symbol, asset_type, context)
+        series = await load_history(symbol, asset_type, context, long=True)
         quote = await calculate(partial(_build_quote, series, asset, horizon), context)
         context.metrics.quotes.add("ok")
         return quote
@@ -198,5 +198,5 @@ def _build_range_history(
 async def build_range_history(
     symbol: str, asset_type: AssetType, horizon: int, context: ServiceContext
 ) -> RangeHistoryResponse:
-    series = await load_history(symbol, asset_type, context)
+    series = await load_history(symbol, asset_type, context, long=True)
     return await calculate(partial(_build_range_history, series, asset_type, horizon), context)

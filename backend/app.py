@@ -24,6 +24,7 @@ from backend.response_policy import ResponsePolicy
 from backend.routes import router as api_router
 from backend.runtime import BlockingTaskRunner
 from backend.services.cache import CacheBackend
+from backend.services.context import DOWNLOADS_KEPT_FREE
 from backend.services.metrics import Metrics
 from backend.services.rate_limit import RateLimiter
 from backend.services.single_flight import SingleFlight
@@ -53,7 +54,9 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         await run_in_threadpool(app.state.rate_limiter.check_backend)
         await run_in_threadpool(app.state.cache_backend.redis_ping)
         app.state.provider_runner = BlockingTaskRunner(
-            max_workers=settings.executor_max_workers, thread_name_prefix="aurion-provider"
+            max_workers=settings.executor_max_workers,
+            kept_free=DOWNLOADS_KEPT_FREE,
+            thread_name_prefix="aurion-provider",
         )
         app.state.compute_runner = BlockingTaskRunner(
             max_workers=settings.compute_max_workers,

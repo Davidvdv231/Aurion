@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from urllib.error import URLError
 
 import pandas as pd
 import pytest
 
+from backend.coin_symbols import YAHOO_SYMBOL_BY_COIN
 from backend.config import Settings
 from backend.errors import ServiceError
 from backend.services.cache import CacheBackend, InMemoryTTLCache
@@ -17,13 +19,15 @@ from backend.services.discovery import (
 )
 from backend.services.market_data import (
     HISTORY_CACHE_VERSION,
-    _check_ohlcv_integrity,
     candidate_symbols,
     fetch_close_prices,
     infer_currency,
 )
 from backend.services.market_series import from_cache_payload, is_stale
+from backend.services.price_checks import describe_missing_days
+from backend.services.trading_calendar import exchange_for, is_bar_complete, is_session
 from backend.services.yahoo import DailyBars
+from backend.ticker_catalog import search_tickers, top_catalog_tickers
 
 
 def _settings() -> Settings:
@@ -43,7 +47,7 @@ def _settings() -> Settings:
         rate_limit_max_requests_stat=30,
         rate_limit_max_requests_predict=30,
         rate_limit_max_requests_search=60,
-        rate_limit_max_requests_quotes=30,
+        rate_limit_max_assets_quotes=240,
         rate_limit_fail_open=True,
         redis_url="",
         redis_prefix="test",
@@ -156,9 +160,17 @@ def _today() -> pd.Timestamp:
     return pd.Timestamp.now(tz="UTC").normalize().tz_localize(None)
 
 
-def _last_finished_day() -> pd.Timestamp:
-    """The newest weekday whose session is over at any hour the suite runs."""
-    return _today() - pd.tseries.offsets.BDay(2)
+def _last_finished_day(ticker: str = "AAPL") -> pd.Timestamp:
+    """The newest day with a final close at the moment the suite runs."""
+    asset_type = "crypto" if ticker.endswith(("-USD", "-EUR", "-BTC")) else "stock"
+    exchange = exchange_for(ticker, asset_type)
+    days = pd.date_range(end=_today(), periods=14)[::-1]
+    return next(
+        day
+        for day in days
+        if (asset_type == "crypto" or is_session(day.date(), exchange))
+        and is_bar_complete(day.date(), asset_type, exchange)
+    )
 
 
 def _yf_frame(
@@ -170,7 +182,7 @@ def _yf_frame(
 ) -> pd.DataFrame:
     """A daily frame shaped like Yahoo's history, optionally with a column level per ticker."""
     index = pd.bdate_range(
-        end=end if end is not None else _last_finished_day(), periods=len(closes)
+        end=end if end is not None else _last_finished_day(ticker), periods=len(closes)
     )
     frame = pd.DataFrame(
         {
@@ -360,7 +372,8 @@ def test_fetch_close_prices_drops_missing_days_and_flags_the_gap(
 
     assert len(result.close) == 120 - missing
     assert result.data_quality == quality
-    assert any("gap" in warning for warning in result.data_warnings)
+    assert result.data_warnings[1:] == [f"{missing} days had no closing price and were left out."]
+    assert re.fullmatch(r"The price history has a gap of \d+ days\.", result.data_warnings[0])
     assert result.ohlcv is not None
     assert not result.ohlcv.isna().any().any()
     assert result.ohlcv["Open"].iloc[10] == result.ohlcv["Close"].iloc[10]
@@ -381,7 +394,9 @@ def test_fetch_close_prices_marks_an_extreme_move_as_degraded(
     result = _fetch("AAPL")
 
     assert result.data_quality == "degraded"
-    assert any("extreme daily moves" in warning for warning in result.data_warnings)
+    assert result.data_warnings == [
+        "The price moved more than 50% on one day. That can be a split or an error in the data."
+    ]
 
 
 def test_fetch_close_prices_flags_a_stale_series(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -405,22 +420,84 @@ def test_staleness_threshold_is_shorter_for_crypto() -> None:
     assert is_stale(pd.Series([], dtype=float), "stock") is True
 
 
-def test_integrity_check_forward_fills_nans_and_grades_by_ratio() -> None:
-    index = pd.bdate_range("2026-01-05", periods=100)
-    few = pd.Series(_rising(100), index=index, dtype=float)
-    few.iloc[40] = float("nan")
-    many = pd.Series(_rising(100), index=index, dtype=float)
-    many.iloc[40:50] = float("nan")
+@pytest.mark.parametrize(
+    ("missing", "texts"),
+    [
+        (["2026-12-10"], ["One day had no closing price and was left out."]),
+        (["2026-12-10", "2026-12-14"], ["2 days had no closing price and were left out."]),
+        (
+            ["2026-12-22"],
+            [
+                "Yahoo has no closing price for 22 December yet, "
+                "so the range starts from 21 December."
+            ],
+        ),
+        (
+            ["2026-12-10", "2026-12-22", "2026-12-23"],
+            [
+                "Yahoo has no closing price for 22 December to 23 December yet, "
+                "so the range starts from 21 December.",
+                "One day had no closing price and was left out.",
+            ],
+        ),
+        ([], []),
+    ],
+)
+def test_days_without_a_close_are_named_in_plain_words(
+    missing: list[str], texts: list[str]
+) -> None:
+    assert describe_missing_days(pd.DatetimeIndex(missing), pd.Timestamp("2026-12-21")) == texts
 
-    patched, patched_quality, patched_warnings = _check_ohlcv_integrity(few, "AAPL")
-    degraded, degraded_quality, degraded_warnings = _check_ohlcv_integrity(many, "AAPL")
 
-    assert patched_quality == "patched"
-    assert patched_warnings == ["1 NaN values forward-filled."]
-    assert patched.iloc[40] == patched.iloc[39]
-    assert degraded_quality == "degraded"
-    assert "High NaN ratio" in degraded_warnings[0]
-    assert not degraded.isna().any()
+def test_a_missing_newest_close_is_said_with_its_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Regression: this was reported as "Dropped 1 days", as if something had been repaired.
+    closes = _rising()
+    closes[-1] = float("nan")
+    frame = _yf_frame("AAPL", closes, multiindex=False)
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", _fake_download({"AAPL": frame}, [])
+    )
+
+    result = _fetch("AAPL")
+
+    [warning] = result.data_warnings
+    newest = pd.Timestamp(frame.index[-1])
+    assert warning.startswith(
+        f"Yahoo has no closing price for {newest.day} {newest.month_name()} yet"
+    )
+    assert warning.endswith(f"starts from {result.as_of.day} {result.as_of:%B}.")
+    assert result.data_quality == "patched"
+    assert len(result.close) == 119
+
+
+def test_a_newest_close_without_a_row_is_missed_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Regression: for an index Yahoo can leave the whole day out instead of only its close.
+    frame = _yf_frame("^GSPC", _rising(), multiindex=False).iloc[:-1]
+    monkeypatch.setattr(
+        "backend.services.market_data.fetch_daily_bars", _fake_download({"^GSPC": frame}, [])
+    )
+
+    result = _fetch("^GSPC")
+
+    [warning] = result.data_warnings
+    assert warning.startswith("Yahoo has no closing price for ")
+    assert warning.endswith(f"starts from {result.as_of.day} {result.as_of:%B}.")
+
+
+def test_impossible_prices_are_reported_in_plain_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    def warnings_for(*bad: float) -> list[str]:
+        closes = _rising()
+        closes[50 : 50 + len(bad)] = bad
+        frame = _yf_frame("AAPL", closes, multiindex=False)
+        monkeypatch.setattr(
+            "backend.services.market_data.fetch_daily_bars", _fake_download({"AAPL": frame}, [])
+        )
+        return _fetch("AAPL").data_warnings
+
+    assert warnings_for(-1.0) == ["One price was impossible or appeared twice, and was left out."]
+    assert warnings_for(-1.0, 0.0) == [
+        "2 prices were impossible or appeared twice, and were left out."
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -586,37 +663,47 @@ def test_top_stocks_fall_back_to_the_catalog_when_trending_is_down(
     assert {item["source"] for item in items} == {"catalog"}
 
 
-def test_top_crypto_uses_live_metadata_for_coins_outside_the_catalog(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    live = [
-        {
-            "symbol": "BTC-USD",
-            "name": "Bitcoin",
-            "exchange": "Crypto",
-            "region": "GLOBAL",
-            "popularity": 1000,
-            "asset_type": "crypto",
-        },
-        {
-            "symbol": "NEWCOIN-USD",
-            "name": "New Coin",
-            "exchange": "Crypto",
-            "region": "GLOBAL",
-            "popularity": 980,
-            "asset_type": "crypto",
-        },
+def test_only_coins_with_a_known_price_are_suggested(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Regression: two of twelve suggestions read "No coin found for HYPE-USD".
+    payload = [
+        {"id": "bitcoin", "symbol": "btc", "name": "Bitcoin"},
+        {"id": "tether", "symbol": "usdt", "name": "Tether"},
+        {"id": "figure-heloc", "symbol": "figr_heloc", "name": "Figure Heloc"},
+        {"id": "hyperliquid", "symbol": "hype", "name": "Hyperliquid"},
+        # Another coin that calls itself BTC.
+        {"id": "bitcoin-lookalike", "symbol": "btc", "name": "Bitcoin Lookalike"},
+        {"id": "zcash", "symbol": "zec", "name": "Zcash"},
     ]
-    monkeypatch.setattr("backend.services.discovery._fetch_coingecko_top", lambda count=20: live)
+    monkeypatch.setattr("backend.services.discovery.urlopen", _fake_urlopen(payload))
     settings = _settings()
 
-    items, source = resolve_top_assets(3, "crypto", CacheBackend(settings), settings)
+    items, source = resolve_top_assets(4, "crypto", CacheBackend(settings), settings)
 
     assert source == "live_coingecko"
-    assert [item["symbol"] for item in items[:2]] == ["BTC-USD", "NEWCOIN-USD"]
-    assert items[1]["name"] == "New Coin"
-    assert items[1]["source"] == "live_coingecko"
-    assert items[2]["source"] == "catalog"
+    assert [(item["symbol"], item["name"], item["source"]) for item in items] == [
+        ("BTC-USD", "Bitcoin", "live_coingecko"),
+        ("HYPE32196-USD", "Hyperliquid", "live_coingecko"),
+        ("ZEC-USD", "Zcash", "live_coingecko"),
+        ("ETH-USD", "Ethereum", "catalog"),
+    ]
+
+
+def test_every_coin_of_the_catalog_has_a_checked_symbol() -> None:
+    catalog = {row["symbol"] for row in top_catalog_tickers(limit=100, asset_type="crypto")}
+    assert catalog <= set(YAHOO_SYMBOL_BY_COIN.values())
+
+
+def test_coins_tied_to_a_currency_are_found_but_not_suggested() -> None:
+    assert search_tickers("tether", asset_type="crypto")[0]["symbol"] == "USDT-USD"
+    suggested = {row["symbol"] for row in top_catalog_tickers(limit=100, asset_type="crypto")}
+    assert not suggested & {"USDT-USD", "USDC-USD", "DAI-USD"}
+
+
+@pytest.mark.parametrize("typed", ["UNI", "UNI-USD", "UNI7083-USD"])
+def test_a_coin_is_found_by_its_own_code(typed: str) -> None:
+    # Regression: Yahoo has no UNI-USD, so choosing Uniswap ended in "not found".
+    assert candidate_symbols(typed, "crypto")[0] == "UNI7083-USD"
+    assert search_tickers(typed, asset_type="crypto")[0]["name"] == "Uniswap"
 
 
 def test_top_assets_refetch_when_the_cache_holds_too_few(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -687,14 +774,16 @@ def test_yahoo_trending_parser_returns_nothing_for_bad_responses(
 
 def test_coingecko_parser_builds_usd_pairs(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = [
-        {"symbol": "btc", "name": "Bitcoin"},
-        {"symbol": "eth", "name": "  "},
-        {"symbol": "", "name": "Nameless"},
+        {"id": "bitcoin", "name": "Bitcoin"},
+        {"id": "ethereum", "name": "  "},
+        {"id": ["solana"], "name": "Solana"},
+        {"name": "Without an id"},
         "junk",
+        {"id": "solana", "name": "Solana"},
     ]
     monkeypatch.setattr("backend.services.discovery.urlopen", _fake_urlopen(payload))
 
-    items = _fetch_coingecko_top(count=4)
+    items = _fetch_coingecko_top(count=2)
 
     assert [(item["symbol"], item["name"], item["popularity"]) for item in items] == [
         ("BTC-USD", "Bitcoin", 1000),

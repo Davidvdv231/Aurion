@@ -91,7 +91,7 @@ The protocol named the years after 2021 as the test that decides, so the range w
 ## Limits
 
 - **Survivors.** The assets were chosen in 2026. Companies that failed are missing, so the real record may be worse.
-- **Bad days come together.** The forecasts of 13 November 2026 held on 30% of days across all assets, those of 7 June 2022 on 47%.
+- **Bad days come together.** The forecasts for the 8 coins made on 13 November 2026 held on 30% of days, and those for 47 assets made on 7 June 2022 on 47%.
 - **Single assets differ.** Over these years the range held on 70% of days for RY.TO and 74% for INTC.
 - **One plan, on trust.** The protocol was not committed before the scores were made. Its order rests on file times.
 - **Many numbers.** Only the four checks were set in advance. Read the rest as description.

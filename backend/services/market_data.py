@@ -24,13 +24,23 @@ from backend.services.market_series import (
     to_cache_payload,
     with_staleness,
 )
+from backend.services.price_checks import (
+    describe_extreme_moves,
+    describe_gap,
+    describe_invalid_prices,
+    describe_missing_days,
+)
 from backend.services.quote_units import (
     QuoteUnit,
     infer_quote_unit,
     parse_quote_unit,
     to_currency_units,
 )
-from backend.services.trading_calendar import exchange_for, is_bar_complete
+from backend.services.trading_calendar import (
+    exchange_for,
+    finished_sessions_after,
+    is_bar_complete,
+)
 from backend.services.yahoo import DailyBars, SymbolMismatchError, fetch_daily_bars
 from backend.ticker_catalog import (
     CRYPTO_EXACT_ALIASES,
@@ -58,50 +68,6 @@ MAX_DAYS_WITHOUT_PRICES = 30
 MAX_MISSING_SHARE = 0.05
 LOOKBACK_DAYS = {"stock": 730, "crypto": 540}
 MAX_REQUEST_SECONDS = 12.0
-
-
-def _check_ohlcv_integrity(
-    close: pd.Series, symbol: str
-) -> tuple[pd.Series, DataQuality, list[str]]:
-    """Validate and patch OHLCV close series. Returns (patched_series, quality, warnings)."""
-    warnings: list[str] = []
-    quality: DataQuality = "clean"
-
-    # NaN ratio check
-    nan_count = int(close.isna().sum())
-    nan_ratio = nan_count / len(close) if len(close) > 0 else 0.0
-    if nan_ratio > 0.05:
-        warnings.append(f"High NaN ratio ({nan_ratio:.1%}, {nan_count} points) — forward-filled.")
-        quality = "degraded"
-    elif nan_count > 0:
-        warnings.append(f"{nan_count} NaN values forward-filled.")
-        quality = "patched"
-
-    if nan_count > 0:
-        close = close.ffill().bfill()
-
-    # Gap detection (>5 consecutive missing trading days)
-    if hasattr(close.index, "to_series"):
-        day_gaps = close.index.to_series().diff().dt.days
-        max_gap = int(day_gaps.max()) if len(day_gaps) > 1 else 0
-        if max_gap > 7:  # 5 trading days ≈ 7 calendar days
-            warnings.append(f"Suspicious gap of {max_gap} calendar days detected.")
-            if quality == "clean":
-                quality = "patched"
-
-    # Extreme outlier detection (daily return > ±50%)
-    returns = close.pct_change().abs()
-    extreme_count = int((returns > 0.50).sum())
-    if extreme_count > 0:
-        warnings.append(
-            f"{extreme_count} extreme daily moves (>50%) — possible split or data error."
-        )
-        quality = "degraded"
-
-    if warnings:
-        logger.warning("OHLCV integrity issues for %s: %s", symbol, "; ".join(warnings))
-
-    return close, quality, warnings
 
 
 def normalize_symbol_input(symbol: str) -> str:
@@ -236,6 +202,28 @@ def _read_cached_history(
         return None
 
 
+def _check_prices(
+    raw_close: pd.Series, close: pd.Series, overdue: pd.DatetimeIndex
+) -> tuple[DataQuality, list[str]]:
+    """Grade the usable closes against what the provider sent, and say what was wrong with it.
+
+    Days without a close are routine at the provider. Non-positive, infinite or duplicate prices
+    and extreme moves mean that it sent bad data. `overdue` are finished sessions after the last
+    close: the provider sends an empty row for some of them and nothing for others.
+    """
+    missing = pd.DatetimeIndex(raw_close.index[raw_close.isna()])
+    gap = describe_gap(close)
+    bad = [
+        *describe_extreme_moves(close),
+        *describe_invalid_prices(len(raw_close) - len(close) - len(missing)),
+    ]
+    without_close = describe_missing_days(missing.union(overdue), pd.Timestamp(close.index[-1]))
+    warnings = [*gap, *bad, *without_close]
+    if bad or len(missing) > MAX_MISSING_SHARE * len(raw_close):
+        return "degraded", warnings
+    return ("patched" if warnings else "clean"), warnings
+
+
 def _clean_series(
     bars: DailyBars, symbol: str, asset_type: AssetType, unit: QuoteUnit, unit_warning: str | None
 ) -> MarketSeries | None:
@@ -246,22 +234,14 @@ def _clean_series(
     if ohlcv is None or len(ohlcv) < MIN_HISTORY_ROWS:
         return None
 
-    close, quality, warnings = _check_ohlcv_integrity(ohlcv["Close"], symbol)
-    # Days without a close are routine provider gaps; non-positive, infinite or duplicate
-    # observations mean the provider sent bad data.
-    missing_rows = int(_raw_close_column(frame).isna().sum())
-    invalid_rows = len(frame) - len(close) - missing_rows
-    if invalid_rows > 0:
-        quality = "degraded"
-        warnings.append(f"Removed {invalid_rows} invalid or duplicate price observations.")
-    if missing_rows > 0:
-        if missing_rows > MAX_MISSING_SHARE * len(frame):
-            quality = "degraded"
-        elif quality == "clean":
-            quality = "patched"
-        warnings.append(f"Dropped {missing_rows} days without a closing price.")
+    close = ohlcv["Close"]
+    last_day = pd.Timestamp(close.index[-1]).date()
+    overdue = finished_sessions_after(last_day, asset_type, exchange_for(symbol, asset_type))
+    quality, warnings = _check_prices(_raw_close_column(frame), close, overdue)
+    if warnings:
+        logger.warning("Price history of %s: %s", symbol, " ".join(warnings))
     if unit_warning:
-        warnings.append(unit_warning)
+        warnings = [*warnings, unit_warning]
 
     stale = is_stale(close, asset_type)
     return MarketSeries(

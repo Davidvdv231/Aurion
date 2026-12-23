@@ -29,6 +29,9 @@ logger = logging.getLogger("stock_predictor.provider")
 
 T = TypeVar("T")
 
+# Download threads that rows and past tests leave free, so that a forecast always finds one.
+DOWNLOADS_KEPT_FREE: Final = 3
+
 # How a lookup ended, for the metrics. Refusals are the provider doing its job.
 PROVIDER_OUTCOMES: Final = {
     "insufficient_history": "refused",
@@ -101,8 +104,17 @@ def measured(
             )
 
 
-async def load_history(symbol: str, asset_type: AssetType, context: ServiceContext) -> MarketSeries:
-    """Prices from the cache or the provider. Requests for one asset share a single download."""
+async def load_history(
+    symbol: str, asset_type: AssetType, context: ServiceContext, *, long: bool = False
+) -> MarketSeries:
+    """Prices from the cache or the provider. Requests for one asset share a single download.
+
+    `long` is for work that asks for many assets at once. It leaves threads free for forecasts.
+    """
+    key: tuple[str, ...] = ("history", history_identity(symbol, asset_type))
+    if long and not context.single_flight.is_running(key):
+        # Under a name of its own: a forecast must not end up waiting in the queue of the rows.
+        key = (*key, "long")
 
     async def load() -> MarketSeries:
         cached = await context.compute_runner.run_to_end(
@@ -118,14 +130,14 @@ async def load_history(symbol: str, asset_type: AssetType, context: ServiceConte
             settings=context.settings,
         )
         return await context.provider_runner.run_to_end(
-            partial(measured, PROVIDER, download, context.metrics)
+            partial(measured, PROVIDER, download, context.metrics), long=long
         )
 
     try:
         # The limit is on the waiting. A download that hangs stays known, so the next request for
         # this asset joins it instead of occupying another thread.
         return await context.single_flight.run(
-            ("history", history_identity(symbol, asset_type)),
+            key,
             load,
             timeout_seconds=context.settings.blocking_task_timeout_seconds,
         )

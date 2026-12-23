@@ -31,11 +31,13 @@ if kind ~= 'zset' and kind ~= 'none' then
   redis.call('DEL', KEYS[1])
 end
 redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1])
-local count = redis.call('ZCARD', KEYS[1])
-if count >= tonumber(ARGV[2]) then
+local cost = tonumber(ARGV[6])
+if redis.call('ZCARD', KEYS[1]) + cost > tonumber(ARGV[2]) then
   return 0
 end
-redis.call('ZADD', KEYS[1], ARGV[3], ARGV[4])
+for unit = 1, cost do
+  redis.call('ZADD', KEYS[1], ARGV[3], ARGV[4] .. ':' .. unit)
+end
 redis.call('EXPIRE', KEYS[1], ARGV[5])
 return 1
 """
@@ -46,10 +48,13 @@ EVICTION_CANDIDATES: Final = 64
 
 
 class InMemoryRateLimiter:
-    """Sliding windows for the clients that were allowed something most recently."""
+    """Sliding windows for the clients that were allowed something most recently.
+
+    `cost` is how much of the limit one request uses. A refused request uses nothing.
+    """
 
     def __init__(self, max_clients: int = MAX_CLIENTS) -> None:
-        # Times of allowed requests, ordered by each client's latest one.
+        # Times of allowed requests, once per unit of cost, ordered by each client's latest one.
         self._clients: OrderedDict[str, deque[float]] = OrderedDict()
         self._max_clients = max_clients
         self._lock = Lock()
@@ -58,7 +63,7 @@ class InMemoryRateLimiter:
         with self._lock:
             return len(self._clients)
 
-    def allow_request(self, key: str, window_seconds: int, limit: int) -> bool:
+    def allow_request(self, key: str, window_seconds: int, limit: int, cost: int = 1) -> bool:
         now = time.monotonic()
         with self._lock:
             self._forget_idle(now - window_seconds)
@@ -68,9 +73,9 @@ class InMemoryRateLimiter:
                 times = self._clients[key] = deque()
             while times and times[0] <= now - window_seconds:
                 times.popleft()
-            if len(times) >= limit:
+            if len(times) + cost > limit:
                 return False
-            times.append(now)
+            times.extend([now] * cost)
             self._clients.move_to_end(key)
             return True
 
@@ -140,26 +145,35 @@ class RateLimiter:
             self._trusted_proxies,
         )
 
-    def _is_allowed(self, key: str, window_seconds: int, limit: int) -> bool:
+    def _is_allowed(self, key: str, window_seconds: int, limit: int, cost: int) -> bool:
         if self._redis is not None:
             try:
-                return self._ask_redis(self._redis, key, window_seconds, limit)
+                return self._ask_redis(self._redis, key, window_seconds, limit, cost)
             except RedisError as exc:
                 if self._settings.rate_limits_need_redis:
                     raise _backend_unavailable() from exc
         elif self._settings.rate_limits_need_redis:
             raise _backend_unavailable()
-        return self._memory.allow_request(key, window_seconds, limit)
+        return self._memory.allow_request(key, window_seconds, limit, cost)
 
-    def _ask_redis(self, redis: RedisLink, key: str, window_seconds: int, limit: int) -> bool:
+    def _ask_redis(
+        self, redis: RedisLink, key: str, window_seconds: int, limit: int, cost: int
+    ) -> bool:
         now_ms = int(time.time() * 1000)
         name = f"{self._settings.redis_prefix}:rate-limit:{key}"
-        window_start_ms = now_ms - window_seconds * 1000
-        request_name = f"{now_ms}:{uuid4().hex}"
-        arguments: list[str | int] = [window_start_ms, limit, now_ms, request_name, window_seconds]
+        arguments: list[str | int] = [
+            now_ms - window_seconds * 1000,
+            limit,
+            now_ms,
+            f"{now_ms}:{uuid4().hex}",
+            window_seconds,
+            cost,
+        ]
         return bool(redis.call(lambda _client: self._script(keys=[name], args=arguments)))
 
-    def _enforce(self, request: FastAPIRequest, bucket: str, limit: int, what: str) -> None:
+    def _enforce(
+        self, request: FastAPIRequest, bucket: str, limit: int, what: str, cost: int = 1
+    ) -> None:
         window_seconds = self._settings.rate_limit_window_seconds
         if limit <= 0:
             return
@@ -167,6 +181,7 @@ class RateLimiter:
             f"{bucket}:{self._client_identifier(request)}",
             window_seconds=window_seconds,
             limit=limit,
+            cost=cost,
         ):
             return
         raise ServiceError(
@@ -186,9 +201,10 @@ class RateLimiter:
         limit = self._settings.rate_limit_max_requests_search
         self._enforce(request, "search", limit, "search requests")
 
-    def enforce_quotes_limit(self, request: FastAPIRequest) -> None:
-        limit = self._settings.rate_limit_max_requests_quotes
-        self._enforce(request, "quotes", limit, "quote requests")
+    def enforce_quotes_limit(self, request: FastAPIRequest, assets: int) -> None:
+        # Per asset, because each one can cost a download, or several for an unknown symbol.
+        limit = self._settings.rate_limit_max_assets_quotes
+        self._enforce(request, "quotes", limit, "assets asked for", cost=assets)
 
 
 def _backend_unavailable() -> ServiceError:

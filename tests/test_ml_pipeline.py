@@ -243,3 +243,28 @@ def test_narrative_never_speaks_of_a_gain_or_loss_of_nothing(mean_return, senten
     close, ohlcv = _prices()
     result = find_similar_stretches(build_feature_table(close, ohlcv), 10)
     assert sentence in tell_similar_periods(replace(result, mean_return=mean_return), 10, "stock")
+
+
+@pytest.mark.parametrize(
+    ("last_move", "mean_return", "told"),
+    [
+        (-0.078, -0.078, "ended lower 45 trading days later. It lost 7.8%."),
+        (0.031, 0.031, "ended higher 45 trading days later. It gained 3.1%."),
+        (0.0, 0.0, "ended about where it started 45 trading days later."),
+    ],
+)
+def test_narrative_of_a_single_period_speaks_of_one(last_move, mean_return, told) -> None:
+    # Regression: "Of the 1 stretches most like the last 60 trading days, 0 ended higher".
+    close, ohlcv = _prices()
+    result = find_similar_stretches(build_feature_table(close, ohlcv), 10)
+    only = replace(result.stretches[0], path=np.array([last_move]))
+    one = replace(
+        result,
+        stretches=(only,),
+        share_higher=float(last_move > 0),
+        mean_return=mean_return,
+        shrunk_toward_no_change=False,
+    )
+    assert tell_similar_periods(one, 45, "stock") == (
+        f"The one stretch most like the last 60 trading days {told}"
+    )

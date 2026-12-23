@@ -3,12 +3,16 @@ from __future__ import annotations
 import logging
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 from redis.exceptions import RedisError
 
 from backend.app import create_app
-from backend.services.rate_limit import EVICTION_CANDIDATES, InMemoryRateLimiter
+from backend.config import get_settings
+from backend.services.rate_limit import EVICTION_CANDIDATES, InMemoryRateLimiter, RateLimiter
 from backend.services.redis_health import RedisFailureTracker
+
+REQUEST = Request({"type": "http", "headers": [], "client": ("203.0.113.5", 1234)})
 
 
 @pytest.fixture
@@ -25,6 +29,32 @@ def test_requests_count_for_exactly_one_window(clock) -> None:
     assert not limiter.allow_request("one", 60, 2)
     clock[0] = 60.0
     assert limiter.allow_request("one", 60, 2)
+
+
+def test_a_request_for_more_counts_for_more(clock) -> None:
+    limiter = InMemoryRateLimiter()
+    assert limiter.allow_request("one", 60, 20, cost=12)
+    # A refused request costs nothing, so the rest of the limit can still be used.
+    assert not limiter.allow_request("one", 60, 20, cost=12)
+    assert limiter.allow_request("one", 60, 20, cost=8)
+    assert not limiter.allow_request("one", 60, 20)
+    clock[0] = 60.0
+    assert limiter.allow_request("one", 60, 20, cost=12)
+
+
+def test_redis_counts_a_request_for_more_as_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    counted: list[int] = []
+
+    class Redis:
+        def register_script(self, _source: str):
+            return lambda keys, args: counted.append(args[5]) or 1
+
+    monkeypatch.setattr("redis.Redis.from_url", lambda *_, **__: Redis())
+    monkeypatch.setenv("REDIS_URL", "redis://unit-test")
+    limiter = RateLimiter(get_settings())
+    limiter.enforce_search_limit(REQUEST)
+    limiter.enforce_quotes_limit(REQUEST, assets=12)
+    assert counted == [1, 12]
 
 
 def test_idle_clients_are_forgotten(clock) -> None:

@@ -7,12 +7,14 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
+from itertools import islice
 from typing import Any
 from urllib.request import Request as UrlRequest
 from urllib.request import urlopen
 
 from pydantic import ValidationError
 
+from backend.coin_symbols import YAHOO_SYMBOL_BY_COIN
 from backend.config import Settings
 from backend.models import TickerItem
 from backend.services.cache import CacheBackend
@@ -24,10 +26,12 @@ logger = logging.getLogger("stock_predictor.discovery")
 PROVIDER_FAILURES = (OSError, HTTPException, ValueError)
 TRENDING_REGIONS = ("US", "NL", "BE")
 MAX_ITEMS = 25
+# About half of the largest coins stand for a currency or have no price at Yahoo.
+COINS_TO_LOOK_AT = 100
 # Keep a catalog-only answer briefly, so live suggestions return soon after an outage.
 FALLBACK_TTL_SECONDS = 60
 MAX_SYMBOL_LENGTH = 20
-# A real answer is about 20 kB. Without limits a broken or hostile one could fill the memory, or
+# A real answer is at most 90 kB. Without limits a broken or hostile one could fill the memory, or
 # keep a thread busy for hours by sending one byte at a time.
 MAX_ANSWER_BYTES = 1_000_000
 MAX_ANSWER_SECONDS = 8.0
@@ -86,51 +90,6 @@ def _fetch_yahoo_trending(region: str = "US", count: int = 20) -> list[str]:
     return symbols
 
 
-def _fetch_coingecko_top(count: int = 20) -> list[dict]:
-    url = (
-        "https://api.coingecko.com/api/v3/coins/markets"
-        f"?vs_currency=usd&order=market_cap_desc&per_page={count}&page=1&sparkline=false"
-    )
-    try:
-        payload = _fetch_json(url, timeout=8)
-    except PROVIDER_FAILURES as exc:
-        logger.warning("CoinGecko top assets fetch failed: %s", exc)
-        return []
-
-    if not isinstance(payload, list):
-        return []
-
-    items: list[dict] = []
-    for index, row in enumerate(payload):
-        if not isinstance(row, dict):
-            continue
-
-        symbol_raw = row.get("symbol")
-        name_raw = row.get("name")
-        if not isinstance(symbol_raw, str) or not symbol_raw.strip():
-            continue
-
-        symbol = f"{symbol_raw.strip().upper()}-USD"
-        name = (
-            name_raw.strip()
-            if isinstance(name_raw, str) and name_raw.strip()
-            else symbol_raw.upper()
-        )
-        popularity = max(1000 - (index * 20), 100)
-        items.append(
-            {
-                "symbol": symbol,
-                "name": name,
-                "exchange": "Crypto",
-                "region": "GLOBAL",
-                "popularity": popularity,
-                "asset_type": "crypto",
-            }
-        )
-
-    return items
-
-
 def _placeholder(symbol: str, asset_type: AssetType) -> dict[str, Any]:
     is_crypto = asset_type == "crypto"
     return {
@@ -141,6 +100,38 @@ def _placeholder(symbol: str, asset_type: AssetType) -> dict[str, Any]:
         "popularity": 0,
         "asset_type": asset_type,
     }
+
+
+def _fetch_coingecko_top(count: int = 20) -> list[dict[str, Any]]:
+    """The largest coins that Yahoo can price, largest first."""
+    url = (
+        "https://api.coingecko.com/api/v3/coins/markets"
+        f"?vs_currency=usd&order=market_cap_desc&per_page={COINS_TO_LOOK_AT}&page=1&sparkline=false"
+    )
+    try:
+        payload = _fetch_json(url, timeout=8)
+    except PROVIDER_FAILURES as exc:
+        logger.warning("CoinGecko top assets fetch failed: %s", exc)
+        return []
+
+    if not isinstance(payload, list):
+        return []
+
+    coins: dict[str, object] = {}
+    for row in payload:
+        coin_id = row.get("id") if isinstance(row, dict) else None
+        symbol = YAHOO_SYMBOL_BY_COIN.get(coin_id) if isinstance(coin_id, str) else None
+        if symbol is not None:
+            coins[symbol] = row.get("name")
+    return [
+        _coin_item(symbol, name, popularity=max(1000 - index * 20, 100))
+        for index, (symbol, name) in enumerate(islice(coins.items(), count))
+    ]
+
+
+def _coin_item(symbol: str, name: object, popularity: int) -> dict[str, Any]:
+    item = {**_placeholder(symbol, "crypto"), "popularity": popularity}
+    return {**item, "name": name.strip()} if isinstance(name, str) and name.strip() else item
 
 
 def _live_items(asset_type: AssetType) -> tuple[dict[str, dict[str, Any]], str]:

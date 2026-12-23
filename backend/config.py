@@ -173,7 +173,7 @@ class Settings:
     rate_limit_max_requests_stat: int  # legacy name; applies to BOTH stat and ml predict buckets
     rate_limit_max_requests_predict: int  # canonical name (defaults to legacy value)
     rate_limit_max_requests_search: int
-    rate_limit_max_requests_quotes: int
+    rate_limit_max_assets_quotes: int
     # Whether each process counts for itself while Redis is away, instead of answering 503.
     # Read `rate_limits_need_redis` instead: production never does.
     rate_limit_fail_open: bool
@@ -231,7 +231,7 @@ def get_settings() -> Settings:
         rate_limit_max_requests_stat=legacy_limit,
         rate_limit_max_requests_predict=env.whole("RATE_LIMIT_MAX_REQUESTS_PREDICT", legacy_limit),
         rate_limit_max_requests_search=env.whole("RATE_LIMIT_MAX_REQUESTS_SEARCH", 60),
-        rate_limit_max_requests_quotes=env.whole("RATE_LIMIT_MAX_REQUESTS_QUOTES", 30),
+        rate_limit_max_assets_quotes=env.whole("RATE_LIMIT_MAX_ASSETS_QUOTES", 240),
         rate_limit_fail_open=env.boolean("RATE_LIMIT_FAIL_OPEN", default=True),
         redis_url=env.redis_url("REDIS_URL"),
         rate_limit_redis_url=env.redis_url("RATE_LIMIT_REDIS_URL"),

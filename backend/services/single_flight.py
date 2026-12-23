@@ -34,6 +34,11 @@ class SingleFlight:
             WeakKeyDictionary()
         )
 
+    def is_running(self, key: Key) -> bool:
+        """Whether a call with this key would join work that is already under way."""
+        flight = self._flights.get(asyncio.get_running_loop(), {}).get(key)
+        return flight is not None and not flight.task.done()
+
     async def run(
         self,
         key: Key,

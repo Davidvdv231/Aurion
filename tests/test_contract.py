@@ -158,16 +158,20 @@ def test_malformed_quote_requests_are_refused(client, symbols) -> None:
     assert response.json()["error"]["code"] == "invalid_request"
 
 
-def test_quotes_have_their_own_rate_limit(monkeypatch) -> None:
+def test_quotes_are_limited_by_the_number_of_assets(monkeypatch) -> None:
     from fastapi.testclient import TestClient
 
     from backend.app import create_app
 
-    monkeypatch.setenv("RATE_LIMIT_MAX_REQUESTS_QUOTES", "1")
-    use_prices(monkeypatch)
+    monkeypatch.setenv("RATE_LIMIT_MAX_ASSETS_QUOTES", "4")
+    use_prices(monkeypatch, market_series(random_walk()))
     with TestClient(create_app()) as client:
+        three = {"symbols": "stock:AAPL,stock:MSFT,stock:KO"}
+        assert client.get("/api/quotes", params=three).status_code == 200
+        assert client.get("/api/quotes", params=three).status_code == 429
+        # Past tests of one asset count as one, in the same limit.
         codes = [
-            client.get("/api/quotes", params={"symbols": "stock:AAPL"}).status_code
+            client.get("/api/range-history", params={"symbol": "AAPL"}).status_code
             for _ in range(2)
         ]
         assert codes == [200, 429]

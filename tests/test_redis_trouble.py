@@ -76,20 +76,45 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return now
 
 
-DOWN = [RedisConnectionError("refused"), RedisTimeoutError("slow")]
-
-
-@pytest.mark.parametrize("trouble", DOWN)
-def test_failed_redis_is_left_alone_for_a_while(redis, clock, trouble) -> None:
+@pytest.mark.parametrize(
+    ("trouble", "calls"), [(RedisConnectionError("refused"), 1), (RedisTimeoutError("slow"), 2)]
+)
+def test_failed_redis_is_left_alone_for_a_while(redis, clock, trouble, calls) -> None:
     link = RedisLink("redis://unit-test", "cache", timeout_seconds=0.5)
     redis.trouble = trouble
-    with pytest.raises(type(trouble)):
-        link.call(lambda client: client.ping())
+    for _ in range(calls):
+        with pytest.raises(type(trouble)):
+            link.call(lambda client: client.ping())
     for _ in range(20):
         with pytest.raises(RedisPaused):
             link.call(lambda client: client.ping())
-    assert redis.calls == 1
+    assert redis.calls == calls
     assert link.available is False
+
+
+def test_one_slow_reply_now_and_then_does_not_pause_redis(redis, clock) -> None:
+    # Regression: one late reply made production refuse everybody for five seconds.
+    link = RedisLink("redis://unit-test", "rate_limit", timeout_seconds=0.5)
+    for _ in range(3):
+        redis.trouble = RedisTimeoutError("slow")
+        with pytest.raises(RedisTimeoutError):
+            link.call(lambda client: client.ping())
+        redis.trouble = None
+        assert link.call(lambda client: client.ping()) is True
+    assert link.available is True
+
+
+def test_redis_that_is_still_slow_after_the_pause_is_left_alone_again(redis, clock) -> None:
+    link = RedisLink("redis://unit-test", "cache", timeout_seconds=0.5)
+    redis.trouble = RedisConnectionError("refused")
+    with pytest.raises(RedisConnectionError):
+        link.call(lambda client: client.ping())
+    clock[0] += redis_health.PAUSE_SECONDS
+    redis.trouble = RedisTimeoutError("slow")
+    with pytest.raises(RedisTimeoutError):
+        link.call(lambda client: client.ping())
+    with pytest.raises(RedisPaused):
+        link.call(lambda client: client.ping())
 
 
 def test_one_call_at_a_time_finds_out_that_redis_is_back(redis, clock) -> None:

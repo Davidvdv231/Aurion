@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from backend.coin_symbols import NUMBERED_COIN_ALIASES
+
 AssetType = Literal["stock", "crypto"]
 TickerRow = dict[str, Any]
 
@@ -506,7 +508,7 @@ CRYPTO_TICKER_CATALOG: list[TickerRow] = [
         "asset_type": "crypto",
     },
     {
-        "symbol": "UNI-USD",
+        "symbol": "UNI7083-USD",
         "name": "Uniswap",
         "exchange": "Crypto",
         "region": "GLOBAL",
@@ -514,7 +516,7 @@ CRYPTO_TICKER_CATALOG: list[TickerRow] = [
         "asset_type": "crypto",
     },
     {
-        "symbol": "APT-USD",
+        "symbol": "APT21794-USD",
         "name": "Aptos",
         "exchange": "Crypto",
         "region": "GLOBAL",
@@ -529,7 +531,34 @@ CRYPTO_TICKER_CATALOG: list[TickerRow] = [
         "popularity": 750,
         "asset_type": "crypto",
     },
+    {
+        "symbol": "USDT-USD",
+        "name": "Tether",
+        "exchange": "Crypto",
+        "region": "GLOBAL",
+        "popularity": 740,
+        "asset_type": "crypto",
+    },
+    {
+        "symbol": "USDC-USD",
+        "name": "USDC",
+        "exchange": "Crypto",
+        "region": "GLOBAL",
+        "popularity": 730,
+        "asset_type": "crypto",
+    },
+    {
+        "symbol": "DAI-USD",
+        "name": "Dai",
+        "exchange": "Crypto",
+        "region": "GLOBAL",
+        "popularity": 720,
+        "asset_type": "crypto",
+    },
 ]
+
+# Search finds these, but they are not suggested: how far they move is fixed by design.
+COINS_TIED_TO_A_CURRENCY = frozenset({"USDT-USD", "USDC-USD", "DAI-USD"})
 
 TICKER_CATALOG: list[TickerRow] = [*STOCK_TICKER_CATALOG, *CRYPTO_TICKER_CATALOG]
 
@@ -548,6 +577,7 @@ CRYPTO_EXACT_ALIASES: dict[str, str] = {
     "XRP": "XRP-USD",
     "DOGE": "DOGE-USD",
     "ADA": "ADA-USD",
+    **NUMBERED_COIN_ALIASES,
 }
 
 EXACT_ALIASES: dict[str, str] = {**STOCK_EXACT_ALIASES, **CRYPTO_EXACT_ALIASES}
@@ -634,6 +664,8 @@ def search_tickers(query: str, limit: int = 20, asset_type: AssetType = "stock")
 
 
 def top_catalog_tickers(limit: int = 10, asset_type: AssetType = "stock") -> list[TickerRow]:
-    catalog = _catalog_for(asset_type)
+    catalog = [
+        row for row in _catalog_for(asset_type) if row["symbol"] not in COINS_TIED_TO_A_CURRENCY
+    ]
     ranked = sorted(catalog, key=lambda item: (-item["popularity"], item["symbol"]))
     return [_to_payload(row) for row in ranked[:limit]]

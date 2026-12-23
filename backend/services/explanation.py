@@ -47,9 +47,20 @@ def describe_drivers(volatility: Volatility) -> RangeDrivers:
     )
 
 
+def _tell_single_period(mean_return: float, horizon: int, days: str) -> str:
+    start = f"The one stretch most like the last {LOOKBACK} {days} ended"
+    size = f"{abs(mean_return) * 100:.1f}%"
+    if size == "0.0%":
+        return f"{start} about where it started {horizon} {days} later."
+    where, moved = ("higher", "gained") if mean_return > 0 else ("lower", "lost")
+    return f"{start} {where} {horizon} {days} later. It {moved} {size}."
+
+
 def tell_similar_periods(similar: SimilarStretches, horizon: int, asset_type: AssetType) -> str:
     days = "days" if asset_type == "crypto" else "trading days"
     count = len(similar.stretches)
+    if count == 1:
+        return _tell_single_period(similar.mean_return, horizon, days)
     higher = round(similar.share_higher * count)
     average = f"{abs(similar.mean_return) * 100:.1f}%"
     if average == "0.0%":
