@@ -24,12 +24,12 @@ function neededBy(name, seen = new Set()) {
 const drawnBy = (name) => importsOf(name, /import\("(\.[^"]+)"\)/g);
 
 /** Runs theme.js at an address and reports the view it saw and the modules it asked for. */
-function firstRequests(hash, { hasSeenOpening = true, reducesMotion = false } = {}) {
+function firstRequests(hash, { hasSeenOpening = true, reducesMotion = false, isTiny = false } = {}) {
   const links = [];
   const root = { dataset: {} };
   const window = {
     location: { hash }, addEventListener() {}, dispatchEvent() {},
-    matchMedia: (query) => ({ matches: reducesMotion && query.includes("reduced-motion"), addEventListener() {} }),
+    matchMedia: (query) => ({ matches: (reducesMotion && query.includes("reduced-motion")) || (isTiny && query.includes("max-height")), addEventListener() {} }),
   };
   const document = {
     documentElement: root, querySelectorAll: () => [], createElement: () => ({}),
@@ -86,9 +86,15 @@ test("on a first visit the opening goes before the market that it covers", () =>
   assert.ok(order.includes("market-data"));
 });
 
+test("theme.js and main.js agree on the windows that are too small for the opening", () => {
+  const [, query] = read("main").match(/NO_ROOM_FOR_OPENING = "([^"]+)"/);
+  assert.ok(read("theme").includes(`"${query}"`));
+});
+
 test("nobody loads an opening that will not play", () => {
   const plays = (hash, options) => firstRequests(hash, options).files.includes("opening/opening");
   assert.equal(plays("", { hasSeenOpening: true }), false);
   assert.equal(plays("", { hasSeenOpening: false, reducesMotion: true }), false);
+  assert.equal(plays("", { hasSeenOpening: false, isTiny: true }), false);
   assert.equal(plays("#/stock/AAPL", { hasSeenOpening: false }), false);
 });

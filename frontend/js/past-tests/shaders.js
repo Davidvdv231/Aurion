@@ -67,23 +67,29 @@ uniform float u_picked;   // the test the reader picked, or -1
 uniform vec3 u_tones[4];  // from the last price to the edge
 uniform vec3 u_miss;
 uniform vec3 u_missPale;
+uniform vec3 u_missCut;
 uniform vec3 u_mark;
 uniform vec3 u_light;
 uniform vec3 u_shade;
 out vec4 color;
 ${SAMPLE}
 
-const float HATCH = 6.0;
 const float LIGHT_REACH = 10.0;
 const vec3 SUN = normalize(vec3(-0.5, 0.8, 0.28));
 
-vec3 missTone(float move, vec2 pixel) {
-  if (move > 0.0) return u_miss;
-  float wave = abs(fract((pixel.x + pixel.y) / HATCH) - 0.5) * HATCH;
-  float across = max(fwidth(pixel.x + pixel.y), 0.001);
-  float stripe = smoothstep(HATCH * 0.25 - across * 0.7, HATCH * 0.25 + across * 0.7, wave);
+// 1 on a stripe and 0 beside it. The next one is a pitch away, and a stripe takes this share of that.
+float stripe(float along, float pitch, float share) {
+  float fromMiddle = 0.5 - abs(fract(along / pitch) - 0.5);
+  float across = max(fwidth(along), 0.001) / pitch;
+  float inked = 1.0 - smoothstep(share * 0.5 - across * 0.7, share * 0.5 + across * 0.7, fromMiddle);
   // Stripes too narrow for the screen would shimmer: there the ink is spread evenly.
-  return mix(u_missPale, u_miss, mix(stripe, 0.5, smoothstep(0.38, 0.6, across / HATCH)));
+  return mix(inked, share, smoothstep(0.38, 0.6, across));
+}
+
+vec3 missTone(float move, vec2 pixel) {
+  float above = stripe(pixel.x - pixel.y, 9.0, 0.16);
+  float below = stripe(pixel.x + pixel.y, 6.0, 0.5);
+  return move > 0.0 ? mix(u_miss, u_missCut, above) : mix(u_missPale, u_miss, below);
 }
 
 vec3 toneAt(float level) {

@@ -5,7 +5,7 @@ import { FROM_ABOVE, betweenViews, camera, changeAt, fit, project, zoomed } from
 
 const NARROW = 560;
 // Below this width the turning buttons do not fit beside the legend and lie over the relief.
-const TIGHT = 1120;
+const TIGHT = 1360;
 // Room beside the relief: the heights have the longer names and stand on the side that is nearer.
 const WIDE_ROOM = { heights: 132, days: 104 };
 const NARROW_ROOM = { heights: 72, days: 26 };

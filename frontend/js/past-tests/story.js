@@ -6,7 +6,7 @@ import { FITTED_SHAPE, plateExposure, toneStops } from "../figures/density.js";
 import { dashes, lengthOf } from "../figures/scale.js";
 import { cutAtEdge } from "./crossing.js";
 import { EDGE, storyOf } from "./measures.js";
-import { distance, madeOn, tell } from "./words.js";
+import { madeOn, tell, tellDay } from "./words.js";
 
 const WIDTH = 300;
 const HEIGHT = 132;
@@ -100,11 +100,12 @@ export function createStory() {
   return {
     element: h("div", { class: "past-tests-story" }, picture.element, h("div", {}, title, words, single)),
     setRange: (horizon, held) => picture.setRange(horizon, held),
-    show(test, iso, day) {
+    /** `hint` stands where the reading of a day comes, as long as no day is chosen. */
+    show(test, iso, day, hint = "") {
       picture.show(test, day);
       title.textContent = madeOn(iso);
       words.textContent = tell(storyOf(test));
-      single.textContent = day === null ? "" : `Day ${day + 1}: ${distance(test[day])}.`;
+      single.textContent = day === null ? hint : tellDay(test, day);
     },
   };
 }

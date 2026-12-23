@@ -86,6 +86,15 @@ export function storyOf(test) {
   };
 }
 
+/**
+ * The day ahead one step further down the map, or one step back up, counted from 0. Above the first
+ * day lies null: no single day.
+ */
+export function stepDay(day, step, days) {
+  const next = Math.min(days - 1, (day ?? -1) + step);
+  return next < 0 ? null : next;
+}
+
 /** The test to show before the reader picks one: the worst of the longest stretch, else the last. */
 export function firstExample(moves) {
   const { longest } = endedOutside(moves);

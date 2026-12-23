@@ -24,8 +24,13 @@ const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 const isPrice = (value) => isNumber(value) && value > 0;
 const isShare = (value) => isNumber(value) && value >= 0 && value <= 1;
 const isCount = (value) => Number.isInteger(value) && value >= 0;
+const isHorizon = (value) => Number.isInteger(value) && value >= 1;
+/** Equal apart from what rounding on the way can do to the last digits. */
+const isEqual = (first, second) => Math.abs(first - second) <= 1e-9 * Math.abs(second);
 const isText = (value) => typeof value === "string" && value !== "";
-const isDay = (value) => isText(value) && ISO_DATE.test(value);
+/** A day that exists: "2026-02-30" has the right form and is refused as well. */
+const isDay = (value) => isText(value) && ISO_DATE.test(value)
+  && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
 const isFlag = (value) => typeof value === "boolean";
 const orNull = (check) => (value) => value === null || value === undefined || check(value);
 const oneOf = (allowed) => (value) => allowed.includes(value);
@@ -56,17 +61,28 @@ function requireForecast(points, horizon) {
   requireRising(points, "forecast");
 }
 
+/** The headline shows the summary, the figure and the table show the last day. */
+function requireSummary(summary, lastDay) {
+  require(summary, {
+    range_low: isPrice, range_high: isPrice, range_low_pct: isNumber, range_high_pct: isNumber,
+    expected_price: isPrice, expected_return_pct: isNumber,
+  }, "summary");
+  if (!isEqual(summary.range_low, lastDay.lower) || !isEqual(summary.range_high, lastDay.upper)) {
+    throw new ContractError("summary: not the range of the last day");
+  }
+}
+
 function requireEvaluation(evaluation) {
   require(evaluation, {
     range_level: isShare,
     range_verdict: oneOf(VERDICTS),
     range_held: orNull(isShare),
+    range_held_last_day: orNull(isShare),
     validation_windows: orNull(isCount),
     independent_windows: orNull(isCount),
   }, "evaluation");
-  if (evaluation.range_verdict !== "untested" && !isShare(evaluation.range_held)) {
-    throw new ContractError("evaluation.range_held");
-  }
+  if (evaluation.range_verdict === "untested") return;
+  require(evaluation, { range_held: isShare, range_held_last_day: isShare }, "evaluation");
 }
 
 const isScore = (score) => isObject(score) && METHODS.includes(score.method) && isNumber(score.mape)
@@ -102,7 +118,7 @@ const RESPONSE_FIELDS = {
   display_currency: isText,
   native_currency: isText,
   generated_at: isText,
-  horizon_days: isCount,
+  horizon_days: isHorizon,
   engine_requested: oneOf(["stat", "ml"]),
   engine_used: oneOf(ENGINES_USED),
   degraded: isFlag,
@@ -124,10 +140,7 @@ export function normalizePredictResponse(payload) {
   requireRising(payload.history, "history");
   requireForecast(payload.forecast, payload.horizon_days);
   require(payload.stats, { last_close: isPrice, daily_volatility_pct: isNumber }, "stats");
-  require(payload.summary, {
-    range_low: isPrice, range_high: isPrice, range_low_pct: isNumber, range_high_pct: isNumber,
-    expected_price: isPrice, expected_return_pct: isNumber,
-  }, "summary");
+  requireSummary(payload.summary, payload.forecast.at(-1));
   requireEvaluation(payload.evaluation);
   requireExplanation(payload.explanation);
   require(payload.source, {
@@ -143,7 +156,8 @@ export function normalizePredictResponse(payload) {
 
 const isQuoteRange = (range) => isObject(range) && isDay(range.until) && isPrice(range.lower)
   && isPrice(range.upper) && range.lower <= range.upper && isNumber(range.lower_pct)
-  && isNumber(range.upper_pct) && orNull(isShare)(range.held) && VERDICTS.includes(range.verdict);
+  && isNumber(range.upper_pct) && VERDICTS.includes(range.verdict) && orNull(isCount)(range.independent_windows)
+  && (range.verdict === "untested" || (isShare(range.held) && isShare(range.held_last_day)));
 
 const isQuote = (quote) => isObject(quote) && isText(quote.requested_symbol) && isText(quote.symbol)
   && ASSET_TYPES.includes(quote.asset_type) && isText(quote.currency) && isPrice(quote.last_close)
@@ -175,7 +189,7 @@ export function normalizeQuotesResponse(payload) {
 export function normalizeRangeHistory(payload) {
   require(payload, {
     symbol: isText,
-    horizon_days: isCount,
+    horizon_days: isHorizon,
     held: isShare,
     independent_windows: isCount,
     held_by_day: listOf(isShare),

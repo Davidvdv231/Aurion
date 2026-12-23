@@ -19,11 +19,12 @@
   min-height: 0;
 }
 
-.lead-row, .notice, .facts > * {
+/* The plate keeps its explanation and its legend on the same sheet. */
+.lead-row, .notice, .surface, .facts > * {
   break-inside: avoid;
 }
 
-h2, h3 {
+h2, h3, .surface-bar {
   break-after: avoid;
 }
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  dayGroups, endedOutside, firstExample, heldShare, isMiss, quarterOf, quarterRows, side, storyOf, stretches,
+  dayGroups, endedOutside, firstExample, heldShare, isMiss, quarterOf, quarterRows, side, stepDay, storyOf, stretches,
 } from "../../frontend/js/past-tests/measures.js";
 import { fixture } from "./helpers/fixtures.mjs";
 
@@ -67,4 +67,9 @@ test("a story counts days from 1 and keeps the side of the first miss", () => {
 test("the first example is the worst of the longest stretch, or the last test", () => {
   assert.equal(firstExample([[300], [0], [120], [-180], [140]]), 3);
   assert.equal(firstExample([[10], [20], [30]]), 2);
+});
+
+test("up and down walk through the days of one test, and above the first day none is chosen", () => {
+  assert.deepEqual([stepDay(null, 1, 30), stepDay(0, 1, 30), stepDay(29, 1, 30)], [0, 1, 29]);
+  assert.deepEqual([stepDay(5, -1, 30), stepDay(0, -1, 30), stepDay(null, -1, 30)], [4, null, null]);
 });

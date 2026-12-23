@@ -109,7 +109,7 @@ export class Figure {
 
   async toggle() {
     if (this.isRelief) return this.#changeTo(0);
-    if (!this.#relief && !(await this.#prepareRelief())) return this.#fail();
+    if (!this.#relief && !(await this.#prepareRelief())) return this.#dropRelief({ hasFailed: true });
     return this.#changeTo(1);
   }
 
@@ -133,7 +133,7 @@ export class Figure {
     try {
       const { createRelief } = await import("./relief.js");
       if (!this.#data || this.#relief) return Boolean(this.#relief);
-      this.#relief = createRelief(this.#canvases.relief, () => this.#fail());
+      this.#relief = createRelief(this.#canvases.relief, () => this.#dropRelief({ hasFailed: false }));
       this.#relief?.setSurface(this.#data.surface);
       this.#relief?.setColors(mapColors(this.#inks));
       return Boolean(this.#relief);
@@ -147,8 +147,11 @@ export class Figure {
     this.#relief = null;
   }
 
-  /** The browser has no relief, or took it back: the flat map holds the same tests. */
-  #fail() {
+  /**
+   * Back to the flat map, which holds the same tests. `hasFailed` is true when this browser cannot draw a
+   * relief, and false when it only took this one back: then the reader can ask for another.
+   */
+  #dropRelief({ hasFailed }) {
     if (!this.#data) return;
     this.#release();
     // A canvas that lost its context cannot get another one.
@@ -159,7 +162,7 @@ export class Figure {
     this.#change = null;
     this.#showCanvases();
     this.#redraw();
-    this.#events.mode(false, true);
+    this.#events.mode(false, hasFailed);
   }
 
   #changeTo(to) {

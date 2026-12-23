@@ -117,11 +117,13 @@ async function searchTickers(text, assetType, signal) {
   return checked((answer) => normalizeTickers(answer?.tickers), payload);
 }
 
-/** Stocks and coins at once, best match first. If one search fails, the matches of the other remain. */
+/** Stocks and coins at once, best match first. Throws only when both searches failed. */
 export async function findMatches(text, signal) {
   const answers = await Promise.allSettled(["stock", "crypto"].map((type) => searchTickers(text, type, signal)));
   if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-  return mergeMatches(...answers.filter(({ status }) => status === "fulfilled").map(({ value }) => value));
+  const found = answers.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
+  if (found.length === 0) throw answers[0].reason;
+  return mergeMatches(...found);
 }
 
 export async function fetchTopAssets(assetType, signal) {

@@ -10,6 +10,8 @@ import { CAPTIONS, MOMENTS, advance, progress } from "./timeline.js";
 // More pixels than this cost time that nobody can see.
 const MAX_PIXELS = 6e6;
 const FADE = 240;
+/** Too small for words and figure together, as in a window at 400% zoom. The same as in opening.css and main.js. */
+const NO_ROOM = "(max-width: 480px) and (max-height: 350px)";
 /** Moments that together use every font, shape and dash of the film. */
 const REHEARSAL = [MOMENTS.price, MOMENTS.retreat[0] + 1, MOMENTS.end];
 const CANVAS_FONTS = ['600 16px "Overpass"', '300 30px "Averia Serif Libre"'];
@@ -60,9 +62,11 @@ function build(skip, playAgain) {
   return parts;
 }
 
-function measure({ stage: element, still, skip }) {
+/** The sizes to draw with, or null where the figure is not shown. */
+function measure({ canvas, still, skip }) {
   const wide = window.matchMedia("(min-aspect-ratio: 1/1)").matches;
-  const [box, words, button] = [element, still, skip].map((node) => node.getBoundingClientRect());
+  const [box, words, button] = [canvas, still, skip].map((node) => node.getBoundingClientRect());
+  if (!box.width || !box.height) return null;
   return stage({
     width: box.width,
     height: box.height,
@@ -70,6 +74,7 @@ function measure({ stage: element, still, skip }) {
     textTop: words.top - box.top,
     textLeft: words.left - box.left,
     textRight: words.right - box.left,
+    margin: box.right - button.right,
     brandMiddle: button.top - box.top + button.height / 2,
   });
 }
@@ -85,7 +90,8 @@ function fit(canvas, { width, height }) {
 export function playOpening({ onClose = () => {} } = {}) {
   const parts = build(() => close(), () => play());
   const { canvas, dialog, skip, still } = parts;
-  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  /** Whenever one of these holds there is no film, only its last words. */
+  const limits = ["(prefers-reduced-motion: reduce)", NO_ROOM].map((query) => window.matchMedia(query));
   const stops = [];
   let clock = { last: null, time: 0 };
   let frame = 0;
@@ -126,14 +132,15 @@ export function playOpening({ onClose = () => {} } = {}) {
 
   function play() {
     cancelAnimationFrame(frame);
-    clock = { last: null, time: motion.matches ? MOMENTS.end : 0 };
-    parts.again.hidden = motion.matches;
+    const hasFilm = !limits.some(({ matches }) => matches);
+    clock = { last: null, time: hasFilm ? 0 : MOMENTS.end };
+    parts.again.hidden = !hasFilm;
     frame = requestAnimationFrame(tick);
   }
 
   function resize() {
     view = measure(parts);
-    if (!view.width || !view.height) return;
+    if (!view) return;
     fit(canvas, view);
     draw();
   }
@@ -167,8 +174,8 @@ export function playOpening({ onClose = () => {} } = {}) {
     inks = readInks(dialog);
     draw();
   };
-  motion.addEventListener("change", play);
-  stops.push(() => observer.disconnect(), onThemeChange(changed), () => motion.removeEventListener("change", play));
+  for (const limit of limits) limit.addEventListener("change", play);
+  stops.push(() => observer.disconnect(), onThemeChange(changed), () => limits.forEach((limit) => limit.removeEventListener("change", play)));
   for (const font of CANVAS_FONTS) document.fonts.load(font).then(() => isOpen && rehearse(), () => {});
   resize();
   rehearse();

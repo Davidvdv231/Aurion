@@ -47,6 +47,11 @@ export function tell(story) {
   return `${left} ${stayed} It ended ${distance(end)}.`;
 }
 
+/** One day of one test, counted from 0. */
+export const tellDay = (test, day) => `Day ${day + 1}: ${distance(test[day])}.`;
+
+export const HOW_TO_READ_A_DAY = "Press up or down to read one day of this forecast.";
+
 export const madeOn = (iso) => `Forecast made on ${day(iso)}`;
 
 /** "2026-2" as "Apr to Jun 2026". */
@@ -61,15 +66,14 @@ export function groupName({ from, to }) {
 
 export const heldText = (value) => (value === null ? "None" : share(value));
 
-/** How to read the flat map. */
+/** How to read the flat map. The key above it says what the greys mean. */
 export function howToRead({ horizon_days: horizon }) {
-  return (
-    `Each column is one forecast, from 1 day ahead at the top to ${horizon} at the bottom. ` +
-    "The stronger the grey, the closer the price came to the edge of the range."
-  );
+  return `Each column is one forecast, from 1 day ahead at the top to ${horizon} at the bottom.`;
 }
 
-/** How to read the relief. */
-export const HOW_TO_READ_RELIEF =
-  "Height is the distance from the last price. The clear sheet lies at the edge of the range, and " +
-  "misses break through it. Drag to turn, or use the arrow keys.";
+export const HOW_TO_READ_RELIEF = "Height is the distance from the last price. Misses break through the sheet at the edge of the range.";
+
+/** How to turn the relief, for a reader with a mouse and keys or with fingers alone. */
+export function howToTurn(hasKeys) {
+  return hasKeys ? "Drag or use the arrow keys to turn it, and + and - to zoom." : "Drag to turn, pinch to zoom.";
+}

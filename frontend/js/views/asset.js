@@ -8,18 +8,17 @@ import { createNotice } from "../components/notice.js";
 import { createWatchButton } from "../components/watch-button.js";
 import { h, put } from "../dom.js";
 import { mayUseSavedCopy } from "../failures.js";
-import { loadForecast, recentForecast } from "../forecast-data.js";
+import { answeredRoute, loadForecast, recentForecast } from "../forecast-data.js";
 import { currencyName, days, moment, price, shortDay } from "../format.js";
 import { assetKey, recentAssets, savedForecast, savedForecastRoutes, watchlist } from "../library.js";
 import { toAsset } from "../matching.js";
-import { assetLink, canonicalSymbol, formatRoute, isSameAsset, NATIVE } from "../router.js";
-import { assetName, dataNotes, fallback, spoken } from "../words.js";
-import { createDetails, createPlateGhost } from "./asset-details.js";
+import { assetLink, canonicalSymbol, formatRoute, isSameAsset, shownSymbol } from "../router.js";
+import { assetName, dataNotes, fallback, missingClose, spoken, STILL_WORKING } from "../words.js";
+import { createDetails, createPlateGhost, showComparison } from "./asset-details.js";
 import { createDaysChoice, createRecord, createSettings, createStatement } from "./asset-lead.js";
 
 const SLOW_AFTER = 5000;
 const MAX_SUGGESTIONS = 3;
-const SLOW = "Still working. Two years of prices are being collected and tested.";
 
 const isSameQuestion = (first, second) => formatRoute(first) === formatRoute(second);
 
@@ -43,10 +42,15 @@ function updatingText(from, to, shown) {
 function fallbackNotice(forecast) {
   const words = fallback(forecast);
   if (!words) return null;
-  const aside = words.checks.length > 0 && createChecks(words.checks);
-  return createNotice({ title: words.title, strong: true, testId: "fallback", aside },
+  const failed = words.checks.length > 0 && h("div", {},
+    createChecks(words.checks),
+    h("div", { class: "actions" }, h("button", { class: "button", type: "button", onclick: showComparison }, "See all checks")));
+  return createNotice({ title: words.title, strong: true, testId: "fallback", aside: failed },
     h("p", {}, words.reason, " ", words.instead));
 }
+
+/** A symbol as a reader knows it: BTC for BTC-USD. */
+const plainSymbol = (symbol) => shownSymbol(symbol).replace(/-USD$/, "");
 
 /** Assets that look like the symbol that was not found, once the search has answered. */
 function createSuggestions(symbol, signal) {
@@ -55,9 +59,9 @@ function createSuggestions(symbol, signal) {
     if (matches.length === 0) return;
     put(place, h("p", {}, matches.length === 1 ? "Did you mean this one?" : "Did you mean one of these?"), h("ul", { class: "suggestions", "data-testid": "suggestions" },
       matches.slice(0, MAX_SUGGESTIONS).map(toAsset).map((asset) => h("li", {},
-        h("a", { href: assetLink(asset.assetType, asset.symbol) }, `${asset.name} (${asset.symbol})`)))));
-  }).catch((error) => {
-    if (!isCancelled(error)) throw error;
+        h("a", { href: assetLink(asset.assetType, asset.symbol) }, `${asset.name} (${shownSymbol(asset.symbol)})`)))));
+  }).catch(() => {
+    // The page already says what went wrong. Without the search it only has no names to offer.
   });
   return place;
 }
@@ -69,7 +73,7 @@ function savedLinks(route) {
   return h("div", { class: "saved" },
     h("p", {}, "Saved on this device:"),
     h("ul", {}, others.map(({ route: saved, name, madeAt }) => h("li", {},
-      h("a", { href: formatRoute(saved) }, `${name ?? saved.symbol}, ${days(saved.days, saved.assetType)}`),
+      h("a", { href: formatRoute(saved) }, `${name ?? shownSymbol(saved.symbol)}, ${days(saved.days, saved.assetType)}`),
       h("span", { class: "sub" }, `Made on ${moment(madeAt)}`)))));
 }
 
@@ -86,6 +90,7 @@ class AssetView {
   #title = h("h1", { tabindex: "-1" });
   #close = h("p", { class: "close-line" });
   #watch = h("div", {});
+  #watched = null;
   #notices = h("div", { class: "wrap notices" });
   #statement = createStatement();
   #record = createRecord();
@@ -114,12 +119,14 @@ class AssetView {
       h("div", { class: "wrap" }, this.#settings.element),
       this.#place));
     this.#name({ symbol: route.symbol, asset_type: route.assetType, name: knownName(route) });
-    this.ready = this.#start();
+    // A view that opens is announced by its title.
+    this.ready = this.#start({ aloud: false });
   }
 
   get title() {
-    const name = this.#shown ? assetName(this.#shown.forecast) : this.#route.symbol;
-    return name === this.#route.symbol ? name : `${name} (${this.#route.symbol})`;
+    const { symbol } = this.#route;
+    const name = this.#shown ? assetName(this.#shown.forecast) : symbol;
+    return name === symbol ? shownSymbol(symbol) : `${name} (${shownSymbol(symbol)})`;
   }
 
   accepts(route) {
@@ -140,10 +147,17 @@ class AssetView {
     this.#details?.destroy();
   }
 
-  async #start() {
+  async #start({ aloud }) {
     const recent = recentForecast(this.#route);
-    if (recent) this.#show(recent, this.#route);
-    else await this.#load();
+    if (!recent) {
+      await this.#load();
+      return;
+    }
+    // A late answer to the question before this one must not take the place of this forecast.
+    this.#request?.abort();
+    this.#dropFailure();
+    this.#show(recent, this.#route);
+    if (aloud) announce(spoken(recent));
   }
 
   #ask(route) {
@@ -151,28 +165,53 @@ class AssetView {
     this.#days.set(route.days);
     this.#settings.set(route);
     this.#rewrite(route);
-    return this.#start();
+    return this.#start({ aloud: true });
   }
 
   #name({ symbol, name, asset_type: assetType }) {
     const shown = assetName({ symbol, name, asset_type: assetType });
-    put(this.#title, shown, shown !== symbol && h("span", { class: "ticker" }, symbol));
+    const code = shownSymbol(symbol);
+    put(this.#title, shown === symbol ? code : [shown, " ", h("span", { class: "ticker" }, code)]);
   }
 
+  /** The same button as long as the asset and its name are the same, so it keeps focus. */
   #bookmark(name) {
     const { assetType, symbol } = this.#route;
-    put(this.#watch, createWatchButton({ assetType, symbol, name }, { withText: true }).element);
+    const known = this.#watched;
+    if (known?.symbol === symbol && known.name === name) {
+      known.button.refresh();
+      return;
+    }
+    const hadFocus = this.#watch.contains(document.activeElement);
+    const button = createWatchButton({ assetType, symbol, name }, { withText: true });
+    this.#watched = { symbol, name, button };
+    put(this.#watch, button.element);
+    if (hadFocus) button.element.focus();
+  }
+
+  #dropFailure() {
+    this.#failure?.stop();
+    this.#failure = null;
+  }
+
+  /** Asks again. The pressed button goes away, so focus moves to the title, or to the next "Try again". */
+  async #retry() {
+    const hadFocus = this.#notices.contains(document.activeElement);
+    if (hadFocus) this.#title.focus({ preventScroll: true });
+    await this.#load();
+    if (hadFocus && document.activeElement === this.#title) {
+      this.#failure?.element.querySelector("button:enabled")?.focus({ preventScroll: true });
+    }
   }
 
   #wait() {
-    this.#failure?.stop();
-    this.#failure = null;
+    this.#dropFailure();
     clearTimeout(this.#slow);
     this.#root.setAttribute("aria-busy", "true");
     this.#settings.busy(true);
     this.#slow = setTimeout(() => {
-      this.#statement.updating(SLOW);
-      announce(SLOW);
+      this.#statement.updating(STILL_WORKING);
+      announce(STILL_WORKING);
     }, SLOW_AFTER);
     if (this.#shown) {
       const text = updatingText(this.#shown.route, this.#route, this.#shown.forecast);
@@ -206,28 +245,23 @@ class AssetView {
     announce(`Loading ${this.title}.`);
     try {
       const forecast = await loadForecast(route, own.signal);
+      if (own.signal.aborted) return;
       this.#show(forecast, route);
       announce(spoken(forecast));
     } catch (error) {
-      if (!isCancelled(error)) this.#fail(error, route);
+      if (!own.signal.aborted && !isCancelled(error)) this.#fail(error, route);
     }
   }
 
   /** `failure` is the notice that says why a saved copy stands in for a new forecast. */
   #show(forecast, asked, failure = null) {
     this.#settle();
-    const route = {
-      ...asked,
-      symbol: forecast.symbol,
-      currency: asked.currency === forecast.native_currency ? NATIVE : asked.currency,
-    };
+    const route = answeredRoute(asked, forecast);
     this.#route = route;
     this.#rewrite(route);
     this.#shown = { route, forecast };
     this.#name(forecast);
-    const exchange = forecast.exchange ? `. ${forecast.exchange}.` : ".";
-    put(this.#close, "Closed at ", h("b", {}, price(forecast.stats.last_close, forecast.display_currency)),
-      ` on ${shortDay(forecast.source.as_of)}${exchange}`);
+    this.#sayClose(forecast);
     this.#bookmark(assetName(forecast));
     put(this.#notices, failure, fallbackNotice(forecast),
       dataNotes(forecast, route.currency).map(({ title, text }) => createNotice({ title, testId: "data-note" }, h("p", {}, text))));
@@ -246,16 +280,23 @@ class AssetView {
     this.#onTitle();
   }
 
+  #sayClose(forecast) {
+    const exchange = forecast.exchange ? `. ${forecast.exchange}.` : ".";
+    const missing = missingClose(forecast);
+    put(this.#close, "Closed at ", h("b", {}, price(forecast.stats.last_close, forecast.display_currency)),
+      ` on ${shortDay(forecast.source.as_of)}${exchange}`, missing && [" ", h("span", { class: "sub close-note" }, missing)]);
+  }
+
   #fail(error, route) {
     this.#settle();
-    this.#failure?.stop();
+    this.#dropFailure();
     const isRefresh = this.#shown && isSameQuestion(this.#shown.route, route);
     const copy = mayUseSavedCopy(error) ? (isRefresh ? this.#shown.forecast : savedForecast(route)) : null;
     this.#failure = createFailure(error, {
       asset: route,
-      retry: () => this.#load(),
+      retry: () => this.#retry(),
       note: copy && `Below is the forecast that was made on ${moment(copy.generated_at)}.`,
-      more: error.code === "not_found" && createSuggestions(route.symbol.replace(/-USD$/, ""), this.#request.signal),
+      more: error.code === "not_found" && createSuggestions(plainSymbol(route.symbol), this.#request.signal),
       actions: copy ? [] : this.#ways(error, route),
     });
     announce(this.#failure.title);
@@ -280,9 +321,9 @@ class AssetView {
     const back = (look) => h("a", { class: `button ${look}`.trim(), href: "#/" }, "Back to the market");
     const isWrongType = error.code === "wrong_asset_type";
     if (!isWrongType && error.code !== "not_found") return error.retryable ? [] : [back("")];
-    const name = route.symbol.replace(/-USD$/, "");
+    const name = plainSymbol(route.symbol);
     const [type, words] = route.assetType === "stock" ? ["crypto", "a coin"] : ["stock", "a stock"];
-    const other = assetLink(type, canonicalSymbol(type, name));
+    const other = assetLink(type, type === "crypto" ? canonicalSymbol(type, route.symbol) : name);
     const label = isWrongType ? `Open the ${type === "crypto" ? "coin" : "stock"} ${name}` : `Look for ${words} called ${name}`;
     return [h("a", { class: "button", href: other }, label), back("button-quiet")];
   }

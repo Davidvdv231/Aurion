@@ -262,6 +262,10 @@ def _search(page: Page):
     return page.get_by_role("combobox", name="Search a stock, fund or coin")
 
 
+def _announced(page: Page):
+    return page.locator("#announcer")
+
+
 def _rows(page: Page, section: str):
     return page.get_by_test_id(section).locator("li.row:not(.row-ghost)")
 
@@ -290,7 +294,9 @@ def test_market_shows_what_each_asset_costs_and_how_far_it_could_move(page, api)
     expect(row).to_contain_text("21 Dec 2026")
     expect(row).to_contain_text("$101 to $117")
     expect(row).to_contain_text("on 4 February, 7.2% below to 7.7% above")
-    expect(row).to_contain_text("Held on 88 of 100 test days")
+    expect(row).to_contain_text("Ended inside in 92 of 100 tests")
+    expect(row).to_contain_text("Built for 80")
+    expect(row.locator(".held-in")).to_have_attribute("width", "92")
     expect(rows.filter(has_text="Example Pence")).to_contain_text("Old: 21 Dec 2026")
     expect(rows.filter(has_text="Example Newcomer")).to_contain_text("Not tested yet")
 
@@ -311,7 +317,7 @@ def test_the_first_row_is_on_the_first_screen(new_page, viewport) -> None:
     Api(page)
     _open(page, "")
     first = _rows(page, "suggested").first
-    expect(first).to_contain_text("Held on")
+    expect(first).to_contain_text("Ended inside in")
     box = first.bounding_box()
     assert box["y"] + box["height"] <= viewport["height"]
 
@@ -345,6 +351,90 @@ def test_market_offers_saved_rows_when_the_provider_is_down(page, api) -> None:
     failure.get_by_role("button", name="Try again").click()
     expect(_rows(page, "suggested")).to_have_count(6)
     expect(page.get_by_test_id("failure")).to_have_count(0)
+
+
+def test_a_new_choice_is_said_once_its_rows_are_there(page, api) -> None:
+    _store(page, watchlist=[{"symbol": "XMPL", "asset_type": "stock"}])
+    _open(page, "")
+    expect(_rows(page, "suggested")).to_have_count(5)
+    page.get_by_role("radio", name="Stocks").check(force=True)
+    expect(_announced(page)).to_have_text("Stocks: 1 on your watchlist, 4 suggested.")
+    page.get_by_role("radio", name="Crypto").check(force=True)
+    expect(_announced(page)).to_have_text("Coins: 1 suggested.")
+
+
+def test_coins_that_cannot_move_are_named_where_coins_are_shown(page, api) -> None:
+    _open(page, "")
+    note = page.get_by_text("Coins tied to a currency, such as Tether, are left out.")
+    expect(note).to_be_visible()
+    page.get_by_role("radio", name="Stocks").check(force=True)
+    expect(note).to_be_hidden()
+
+
+def test_a_slow_list_says_so_after_another_choice_too(page, api) -> None:
+    api.answers["quotes"] = lambda route: None
+    page.clock.install()
+    _open(page, "")
+    expect(page.locator(".row-ghost").first).to_be_visible()
+    page.wait_for_timeout(300)
+    page.get_by_role("radio", name="Crypto").check(force=True)
+    page.wait_for_timeout(300)
+    page.clock.fast_forward(6000)
+    expect(page.get_by_test_id("suggested")).to_contain_text("Still collecting prices")
+
+
+def test_a_second_try_at_the_list_keeps_the_keyboard(page, api) -> None:
+    down = _error("provider_unavailable", 502, retryable=True)
+    api.answers["quotes"] = down
+    _open(page, "")
+    again = page.get_by_test_id("failure").get_by_role("button", name="Try again")
+    again.press("Enter")
+    expect(_announced(page)).to_have_text("Yahoo Finance did not answer")
+    expect(again).to_be_focused()
+    assert len(api.requests("quotes")) == 2
+
+    del api.answers["quotes"]
+    again.press("Enter")
+    expect(_rows(page, "suggested")).to_have_count(6)
+    expect(page.get_by_role("heading", name="Suggested")).to_be_focused()
+    expect(_announced(page)).to_have_text("6 assets are shown.")
+
+
+def test_a_second_try_at_one_row_keeps_the_keyboard(page, api) -> None:
+    answer = _fixture("quotes")
+    failure = {"requested_symbol": "XMPL", "asset_type": "stock", "code": "provider_unavailable"}
+    api.answers["quotes"] = {
+        **answer,
+        "quotes": [q for q in answer["quotes"] if q["requested_symbol"] != "XMPL"],
+        "failures": [*answer["failures"], {**failure, "message": "No answer.", "retryable": True}],
+    }
+    _open(page, "")
+    row = page.get_by_test_id("suggested").locator("li[data-symbol='XMPL']")
+    again = row.get_by_role("button", name="Try again")
+    again.press("Enter")
+    page.wait_for_timeout(300)
+    expect(again).to_be_focused()
+
+    del api.answers["quotes"]
+    again.press("Enter")
+    expect(row.get_by_role("link")).to_be_focused()
+
+
+@pytest.mark.parametrize("width", [901, 1100, 1200])
+def test_every_row_has_its_figure_on_a_small_laptop(new_page, width) -> None:
+    page = new_page(viewport={"width": width, "height": 800})
+    Api(page)
+    _open(page, "")
+    row = _rows(page, "suggested").filter(has_text="Example Industries")
+    assert row.locator(".cell-mini").bounding_box()["width"] >= 110
+    # The words of one column stay out of the next one, and the last one stays in the row.
+    ends = row.evaluate("""(row) => [...row.children].map((cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return [cell.getBoundingClientRect().left, range.getBoundingClientRect().right];
+    })""")
+    assert all(end <= start for (_, end), (start, _) in zip(ends, ends[1:], strict=False))
+    assert row.evaluate("(row) => row.scrollWidth - row.clientWidth") <= 0
 
 
 # Search
@@ -422,6 +512,75 @@ def test_text_that_is_no_symbol_gets_a_hint(page, api) -> None:
     expect(search).to_be_focused()
 
 
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (_error("rate_limited", 429), "Too many requests in one minute."),
+        (_error("server_error", 500), "The search did not answer."),
+    ],
+    ids=["rate-limit", "broken"],
+)
+def test_a_search_that_fails_says_so_and_guesses_nothing(page, api, answer, reason) -> None:
+    api.answers["tickers"] = answer
+    _open(page, "")
+    search = _search(page)
+    search.press_sequentially("example")
+    hint = page.locator("#search-hint")
+    expect(hint).to_have_text(f"{reason} You can still open what you typed.")
+    expect(_announced(page)).to_have_text(f"{reason} You can still open what you typed.")
+    expect(page.get_by_role("option")).to_have_text(
+        ["Open EXAMPLE as a stock or fund", "Open EXAMPLE-USD as a coin"]
+    )
+
+    # The name of a company is no symbol, so Enter opens nothing by itself.
+    asked = len(api.requests("tickers"))
+    search.press("Enter")
+    page.wait_for_function("() => !document.querySelector('#search').hasAttribute('aria-busy')")
+    assert len(api.requests("tickers")) > asked
+    expect(hint).to_be_visible()
+    expect(search).to_be_focused()
+    expect(page).to_have_title("Market - Aurion")
+
+    search.press("Escape")
+    expect(hint).to_be_hidden()
+    search.fill("XMPL")
+    search.press("Enter")
+    expect(page).to_have_url(re.compile(r"#/stock/XMPL$"))
+
+
+def test_no_match_still_tells_what_can_be_opened(page, api) -> None:
+    _open(page, "")
+    _search(page).press_sequentially("zzqx")
+    expect(_announced(page)).to_have_text("No matches. 2 ways to open what you typed.")
+    _search(page).fill("which one")
+    expect(_announced(page)).to_have_text("No matches.")
+
+
+def test_searching_for_the_asset_on_screen_leaves_its_options_and_goes_to_the_title(
+    page, api
+) -> None:
+    _open(page, "#/stock/XMPL?days=14")
+    expect(_statement(page)).to_contain_text("Between")
+    search = _search(page)
+    search.fill("XMPL")
+    search.press("Enter")
+    expect(page).to_have_url(re.compile(r"#/stock/XMPL$"))
+    expect(page.get_by_role("heading", level=1)).to_be_focused()
+
+
+def test_the_chosen_option_shows_in_forced_colors(new_page) -> None:
+    page = new_page(forced_colors="active")
+    Api(page)
+    _open(page, "")
+    search = _search(page)
+    search.press_sequentially("exam")
+    expect(page.get_by_role("option").first).to_be_visible()
+    search.press("ArrowDown")
+    outline = "(option) => getComputedStyle(option).outlineStyle"
+    assert page.get_by_role("option").first.evaluate(outline) == "solid"
+    assert page.get_by_role("option").nth(1).evaluate(outline) == "none"
+
+
 # One asset
 
 
@@ -448,15 +607,20 @@ def test_the_forecast_comes_with_its_record(page, api) -> None:
     _open(page, "#/stock/XMPL")
     expect(_statement(page)).to_have_text(re.compile(r"Between \$101 and \$117 on 4 February"))
     expect(page.get_by_test_id("statement-note")).to_have_text(
-        "7.2% below to 7.7% above the last close."
+        "Built to hold 8 times in 10. It runs from 7.2% below to 7.7% above the last close."
     )
-    expect(page.get_by_test_id("verdict")).to_contain_text("about as often as intended")
-    expect(page.get_by_test_id("held")).to_have_text(
-        "It held on 88 of 100 test days. It is built to hold on 80."
-    )
-    expect(page.locator("main")).to_contain_text("only 12 fit side by side")
+    record = page.get_by_test_id("record")
+    ended = "In tests, the price ended inside 92 times in 100"
+    expect(record.get_by_role("heading")).to_have_text(ended)
+    expect(record.locator(".tally-mark[data-day='held']")).to_have_count(92)
+    expect(record).to_contain_text("the price was inside on 88 of 100")
+    expect(record).to_contain_text("only 12 fit side by side")
     expect(page.get_by_test_id("sources")).to_contain_text("Yahoo Finance, daily closes")
-    expect(page.locator("#announcer")).to_contain_text("The range held on 88 of 100 test days")
+    # The day in the headline is what is said and described, not a promise about every day.
+    expect(page.locator("#announcer")).to_contain_text(f"on 4 February. {ended}.")
+    expect(page.get_by_test_id("plate").locator("p.visually-hidden")).to_contain_text(
+        f"Between $101 and $117 on 4 February. {ended}."
+    )
 
 
 def test_settings_change_the_question_and_the_address(page, api) -> None:
@@ -548,7 +712,12 @@ def test_a_fallback_cannot_be_missed(page, api) -> None:
     expect(notice).to_contain_text("This forecast uses the last price instead")
     expect(notice).to_contain_text("Size of the miss: failed. 6.61% on average")
     expect(notice).to_contain_text("The last price missed by 6.40%")
-    expect(notice.locator("li[data-passed='true']")).to_have_count(2)
+    # The checks that were passed are in the full list only.
+    expect(notice.locator("li")).to_have_count(1)
+    notice.get_by_role("button", name="See all checks").click()
+    full = page.get_by_role("region", name="Last price or similar periods: which was closer")
+    expect(full.get_by_role("heading", level=2)).to_be_focused()
+    expect(full.locator("li[data-passed='true']")).to_have_count(2)
     expect(page.get_by_test_id("settings-help")).to_contain_text("could not be used here")
     # Before the headline, in reading order and on the screen.
     assert notice.bounding_box()["y"] < _statement(page).bounding_box()["y"]
@@ -558,26 +727,36 @@ def test_a_forecast_around_similar_periods_says_so(page, api) -> None:
     _open(page, "#/stock/XTRD?days=14&midpoint=similar")
     expect(_statement(page)).to_contain_text("Between $305 and $320")
     expect(page.get_by_test_id("fallback")).to_have_count(0)
-    expect(page.get_by_test_id("verdict")).to_contain_text("too narrow")
+    expect(page.get_by_test_id("record")).to_contain_text("Across all days it was too narrow")
     expect(page.get_by_test_id("settings-help")).to_contain_text("The middle is $312 (+2.8%)")
 
 
-def test_old_and_repaired_prices_are_mentioned_on_a_phone(new_page) -> None:
+def test_old_prices_get_a_note_and_a_missing_day_only_a_line(new_page) -> None:
     page = new_page(viewport=PHONE)
-    Api(page)
+    api = Api(page)
     _open(page, "#/stock/XPNC.L")
     notes = page.get_by_test_id("data-note")
-    expect(notes).to_have_count(2)
-    expect(notes.first).to_contain_text("These prices are old. The last one is from 21 Dec 2026")
-    expect(notes.last).to_contain_text("Dropped 3 days without a closing price")
+    expect(notes).to_have_count(1)
+    expect(notes).to_contain_text("These prices are old. The last one is from 21 Dec 2026")
     expect(page.get_by_test_id("sources")).to_contain_text("The exchange quotes this share in")
+
+    forecast = _fixture("predict-stock")
+    missing = (
+        "Yahoo has no closing price for 22 December yet, so the range starts from 21 December."
+    )
+    source = {**forecast["source"], "data_quality": "patched", "data_warnings": [missing]}
+    api.answers["predict"] = {**forecast, "source": source}
+    _open(page, "#/stock/XMPL")
+    expect(page.locator(".close-line")).to_contain_text(f"on 21 Dec 2026. New York. {missing}")
+    expect(notes).to_have_count(0)
+    expect(page.get_by_test_id("sources")).to_contain_text("Last close used")
 
 
 def test_an_untested_edge_looks_the_same_in_the_legend(page, api) -> None:
     _open(page, "#/stock/XNEW")
     expect(page.locator(".legend")).to_contain_text("thin because it has not been tested")
     _open(page, "#/stock/XMPL")
-    expect(page.locator(".legend")).to_contain_text("of its length: the share of test days")
+    expect(page.locator(".legend li").last).to_have_text("Edge of the range")
 
 
 def test_the_first_question_is_asked_once(page, api) -> None:
@@ -604,9 +783,14 @@ def test_a_similar_period_goes_to_the_chart_and_so_does_the_keyboard(page, api) 
 
 def test_an_untested_range_shows_no_hold_rate(page, api) -> None:
     _open(page, "#/stock/XNEW")
-    expect(page.get_by_test_id("verdict")).to_have_text("This range has not been tested")
-    expect(page.get_by_test_id("held")).to_be_hidden()
-    expect(page.get_by_test_id("past-tests")).to_contain_text("too little price history")
+    record = page.get_by_test_id("record")
+    expect(record.get_by_role("heading")).to_have_text("This range has not been tested")
+    expect(record.locator(".tally")).to_have_count(0)
+    # Nothing describes tests that were never made, and no room is kept for them.
+    section = page.get_by_role("region", name="Every past test")
+    expect(section).to_contain_text("There is too little price history to try this range")
+    expect(section.get_by_text("The same range was drawn from every past day")).to_be_hidden()
+    assert section.bounding_box()["height"] < 200
     assert api.requests("range-history") == []
 
 
@@ -624,6 +808,59 @@ def test_past_tests_load_when_the_reader_comes_near(new_page) -> None:
     ]
 
 
+def _past_tests(page: Page) -> None:
+    _open(page, "#/stock/XMPL")
+    page.get_by_test_id("past-tests").scroll_into_view_if_needed()
+    expect(page.locator(".past-tests-figure")).to_have_attribute("data-state", "ready")
+
+
+def test_the_keyboard_reads_one_day_of_a_past_test(page, api) -> None:
+    _past_tests(page)
+    slider = page.get_by_role("slider", name="Forecast, by the day it was made")
+    page.keyboard.press("Tab")
+    slider.focus()
+    day = page.locator(".past-tests-day")
+    expect(day).to_have_text("Press up or down to read one day of this forecast.")
+    place = slider.input_value()
+    slider.press("ArrowDown")
+    slider.press("ArrowDown")
+    expect(day).to_have_text(re.compile(r"^Day 2: "))
+    assert slider.get_attribute("aria-valuetext").startswith(day.inner_text())
+    assert slider.input_value() == place
+    slider.press("ArrowLeft")
+    assert slider.input_value() == str(int(place) - 1)
+    expect(day).to_have_text(re.compile(r"^Day 2: "))
+    slider.press("ArrowUp")
+    slider.press("ArrowUp")
+    expect(day).to_have_text("Press up or down to read one day of this forecast.")
+    assert slider.get_attribute("aria-valuetext").startswith("Forecast made on")
+
+
+def test_the_relief_turns_with_buttons_and_can_be_asked_for_again(new_page) -> None:
+    page = new_page(viewport=PHONE, reduced_motion="reduce")
+    Api(page)
+    _past_tests(page)
+    show = page.get_by_role("button", name="Show as a relief")
+    show.click()
+    expect(page.locator(".past-tests-relief")).to_be_visible()
+    before = page.locator(".past-tests-axes").evaluate("(canvas) => canvas.toDataURL()")
+    for name in ("Turn left", "Turn right", "View lower", "View higher", "Reset view"):
+        expect(page.get_by_role("button", name=name)).to_be_visible()
+    page.get_by_role("button", name="View higher").click()
+    page.wait_for_timeout(200)
+    assert page.locator(".past-tests-axes").evaluate("(canvas) => canvas.toDataURL()") != before
+
+    # A phone takes a context back when another app needs the memory. The next one works again.
+    page.locator(".past-tests-relief").evaluate(
+        "(c) => c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()"
+    )
+    expect(show).to_be_visible()
+    expect(page.locator(".past-tests-map")).to_be_visible()
+    expect(page.locator(".past-tests-status")).to_be_empty()
+    show.click()
+    expect(page.locator(".past-tests-relief")).to_be_visible()
+
+
 def test_the_link_can_be_copied(new_page) -> None:
     page = new_page(permissions=["clipboard-read", "clipboard-write"])
     Api(page)
@@ -633,6 +870,107 @@ def test_the_link_can_be_copied(new_page) -> None:
     expect(page.get_by_role("button", name="Link copied")).to_be_visible()
     copied = page.evaluate("() => navigator.clipboard.readText()")
     assert copied.endswith("/#/stock/XMPL?days=7")
+
+
+def _go_back_before_the_answer(page: Page, api: Api) -> Route:
+    """30 days are shown, 14 were asked for, and the reader is back at 30 before the answer."""
+    _open(page, "#/stock/XMPL")
+    expect(_statement(page)).to_contain_text("on 4 February")
+    waiting: list[Route] = []
+    api.answers["predict"] = waiting.append
+    page.get_by_role("radio", name="14").check(force=True)
+    expect(page.get_by_test_id("statement-note")).to_contain_text("Working out 14 trading days")
+    page.get_by_role("radio", name="30").check(force=True)
+    expect(page.get_by_test_id("statement-note")).to_contain_text("the last close")
+    return waiting[0]
+
+
+@pytest.mark.parametrize("outcome", ["answer", "failure"])
+def test_a_late_answer_to_an_earlier_choice_changes_nothing(page, api, outcome) -> None:
+    late = _go_back_before_the_answer(page, api)
+    if outcome == "answer":
+        _answer(late)
+    else:
+        status, body, _ = _error("provider_unavailable", 502, retryable=True)
+        late.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+    page.wait_for_timeout(500)
+    expect(page.get_by_role("radio", name="30")).to_be_checked()
+    expect(_statement(page)).to_contain_text("on 4 February")
+    expect(page.get_by_test_id("failure")).to_have_count(0)
+    expect(page).to_have_url(re.compile(r"#/stock/XMPL$"))
+    expect(page.locator("main")).not_to_have_attribute("aria-busy", "true")
+
+
+def test_a_remembered_forecast_is_said_as_well(page, api) -> None:
+    _open(page, "#/stock/XMPL")
+    said = page.locator("#announcer")
+    expect(said).to_contain_text("on 4 February")
+    page.get_by_role("radio", name="14").check(force=True)
+    expect(said).to_contain_text("on 12 January")
+    page.get_by_role("radio", name="30").check(force=True)
+    expect(said).to_contain_text("30 trading days ahead: Between $101 and $117 on 4 February")
+
+
+def test_the_watch_button_keeps_focus_when_the_forecast_arrives(page, api) -> None:
+    waiting: list[Route] = []
+    api.answers["predict"] = waiting.append
+    _store(page, recent=[{"symbol": "XMPL", "asset_type": "stock"}])
+    _open(page, "#/stock/XMPL")
+    watch = page.get_by_role("button", name="Add to watchlist")
+    watch.focus()
+    _answer(waiting[0])
+    expect(_statement(page)).to_contain_text("$117")
+    expect(watch).to_be_focused()
+    # The button knows the name that came with the forecast.
+    watch.press("Enter")
+    expect(page.locator("#announcer")).to_contain_text("Example Industries (XMPL) added")
+    page.get_by_role("button", name="Refresh").click()
+    page.get_by_role("button", name="Remove from watchlist").focus()
+    _answer(waiting[1])
+    expect(page.locator("main")).not_to_have_attribute("aria-busy", "true")
+    expect(page.get_by_role("button", name="Remove from watchlist")).to_be_focused()
+
+
+def test_a_phone_shows_the_main_range_of_every_day_without_scrolling(new_page) -> None:
+    page = new_page(viewport=PHONE)
+    Api(page)
+    _open(page, "#/stock/XMPL")
+    table = page.get_by_test_id("table")
+    table.locator("summary").click()
+    expect(table).to_contain_text("The middle is the last price, $108.54, on every day.")
+    heads = table.locator("thead th")
+    expect(heads).to_have_text(["Day", "80% range", "50% range", "95% range"])
+    main = heads.nth(1).bounding_box()
+    assert main["x"] + main["width"] <= PHONE["width"]
+    page.set_viewport_size(DESKTOP)
+    expect(heads).to_have_text(["Day", "50% range", "80% range", "95% range"])
+
+
+def test_escape_closes_the_numbers_under_the_mouse(page, api) -> None:
+    _open(page, "#/stock/XMPL")
+    expect(page.locator(".figure.plate")).to_have_attribute("data-state", "ready")
+    page.locator(".plate-stage").hover()
+    readout = page.locator(".plate-readout")
+    expect(readout).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(readout).to_be_hidden()
+
+
+def test_similar_periods_come_with_their_limit_and_their_keys(page, api) -> None:
+    _open(page, "#/stock/XTRD?days=14&midpoint=similar")
+    section = page.get_by_role("region", name="Similar periods", exact=True)
+    expect(section).to_contain_text("the arrow keys move between them")
+    toolbar = section.get_by_role("toolbar", name="Similar periods and what followed")
+    expect(toolbar.get_by_role("list")).to_be_visible()
+    text = section.inner_text()
+    limit = text.index("no better than periods picked at random")
+    assert limit < text.index("ended higher")
+
+
+def test_the_name_and_the_symbol_are_two_words(page, api) -> None:
+    _open(page, "#/stock/XMPL")
+    name = page.get_by_role("heading", level=1)
+    expect(name).to_have_accessible_name("Example Industries XMPL")
 
 
 # Waiting and failing
@@ -702,6 +1040,13 @@ def test_an_unknown_stock_may_be_a_coin(page, api) -> None:
     expect(page).to_have_url(re.compile(r"#/crypto/PEPE-USD$"))
 
 
+def test_an_unknown_symbol_is_explained_when_the_search_fails_too(page, api) -> None:
+    api.answers |= {"predict": _error("not_found", 404), "tickers": _error("internal", 500)}
+    _open(page, "#/stock/XMP")
+    expect(page.get_by_test_id("failure")).to_contain_text("No prices found for XMP")
+    expect(page.get_by_test_id("suggestions")).to_have_count(0)
+
+
 def test_an_unknown_symbol_comes_with_what_looks_like_it(page, api) -> None:
     api.answers["predict"] = _error("not_found", 404)
     _open(page, "#/stock/XMP")
@@ -712,6 +1057,39 @@ def test_an_unknown_symbol_comes_with_what_looks_like_it(page, api) -> None:
     expect(page).to_have_url(re.compile(r"#/stock/XMPL$"))
     expect(_statement(page)).to_contain_text("$117")
     expect(page.get_by_role("heading", level=1)).to_be_focused()
+
+
+def test_a_second_try_does_not_lose_the_keyboard(page, api) -> None:
+    down = _error("provider_unavailable", 502, retryable=True)
+    api.answers["predict"] = down
+    _open(page, "#/stock/XMPL")
+    again = page.get_by_test_id("failure").get_by_role("button", name="Try again")
+    again.press("Enter")
+    page.wait_for_function("() => document.querySelector('#main:not([aria-busy])')")
+    expect(again).to_be_focused()
+    assert len(api.requests("predict")) == 2
+    del api.answers["predict"]
+    again.press("Enter")
+    expect(_statement(page)).to_contain_text("$117")
+    expect(page.get_by_role("heading", level=1)).to_be_focused()
+
+
+def test_past_tests_that_fail_are_said_and_keep_the_keyboard(page, api) -> None:
+    api.answers["range-history"] = _error("provider_unavailable", 502, retryable=True)
+    _open(page, "#/stock/XWLD")
+    expect(_statement(page)).to_contain_text("$141")
+    place = page.get_by_test_id("past-tests")
+    place.scroll_into_view_if_needed()
+    again = place.get_by_role("button", name="Try again")
+    expect(page.locator("#announcer")).to_contain_text("Yahoo Finance did not answer")
+    again.press("Enter")
+    page.wait_for_function("() => !document.querySelector('[data-testid=past-tests][aria-busy]')")
+    expect(again).to_be_focused()
+    assert len(api.requests("range-history")) == 2
+    del api.answers["range-history"]
+    again.press("Enter")
+    expect(page.locator(".past-tests-figure")).to_have_attribute("data-state", "ready")
+    expect(page.get_by_role("heading", name="Every past test")).to_be_focused()
 
 
 def test_a_view_that_does_not_load_says_so(page, api) -> None:
@@ -792,12 +1170,22 @@ def test_offline_without_a_copy_lists_what_is_saved(page, api) -> None:
     expect(_statement(page)).to_contain_text("$117")
 
 
+def test_a_link_in_the_currency_of_the_asset_can_be_read_offline(page, api) -> None:
+    _open(page, "#/stock/XMPL?currency=USD")
+    expect(_statement(page)).to_contain_text("$117")
+    expect(page).to_have_url(re.compile(r"#/stock/XMPL$"))
+    api.answers["predict"] = lambda route: route.abort("internetdisconnected")
+    page.reload()
+    expect(page.get_by_test_id("failure")).to_contain_text("Below is the forecast that was made on")
+    expect(_statement(page)).to_contain_text("$117")
+
+
 @pytest.mark.parametrize("figure", ["plate", "tally", "mini", "table"])
 def test_a_figure_that_fails_never_takes_the_numbers_down(page, api, figure) -> None:
     page.route(f"**/js/figures/{figure}.js", lambda route: route.abort())
     _open(page, "#/stock/XMPL")
     expect(_statement(page)).to_contain_text("$117")
-    expect(page.get_by_test_id("held")).to_contain_text("88 of 100")
+    expect(page.get_by_test_id("record")).to_contain_text("ended inside 92 times in 100")
     if figure == "plate":
         expect(page.get_by_test_id("figure-failure")).to_contain_text("could not be drawn")
         expect(page.get_by_test_id("table")).to_have_attribute("open", "")
@@ -817,7 +1205,9 @@ def test_a_forecast_without_history_is_still_a_forecast(page, api) -> None:
 
 def test_the_watchlist_survives_a_reload(page, api) -> None:
     _open(page, "")
-    expect(page.get_by_test_id("watchlist")).to_contain_text("Nothing saved yet")
+    expect(_rows(page, "suggested")).to_have_count(6)
+    # An empty watchlist takes no room from the assets.
+    expect(page.get_by_test_id("watchlist")).to_be_hidden()
     page.get_by_role("button", name="Add Example Wild Holdings (XWLD) to watchlist").click()
     expect(_rows(page, "watchlist")).to_have_count(1)
     page.reload()
@@ -841,7 +1231,44 @@ def test_the_watchlist_can_be_changed_with_the_keyboard(page, api) -> None:
     expect(last).to_be_focused()
     last.press("Space")
     expect(rows).to_have_count(0)
-    expect(page.get_by_role("heading", name="Your watchlist")).to_be_focused()
+    expect(page.get_by_role("heading", name="Suggested")).to_be_focused()
+
+
+def test_a_long_watchlist_is_asked_for_only_once(page, api) -> None:
+    """Quotes are charged per asset, 240 a minute. 100 saved ones and 12 suggestions fit in once."""
+    known = _fixture("quotes")["quotes"][0]
+
+    def quotes(route: Route) -> None:
+        asked = parse_qs(urlparse(route.request.url).query)["symbols"][0].split(",")
+        answers = [
+            {**known, "requested_symbol": s, "symbol": s, "asset_type": kind}
+            for kind, _, s in (item.partition(":") for item in asked)
+        ]
+        body = {**_fixture("quotes"), "quotes": answers, "failures": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+
+    def suggestions(route: Route) -> None:
+        kind = parse_qs(urlparse(route.request.url).query)["asset_type"][0]
+        ending = "-USD" if kind == "crypto" else ""
+        symbols = [f"N{index}{ending}" for index in range(12)]
+        items = [{"symbol": s, "name": s, "asset_type": kind} for s in symbols]
+        route.fulfill(json={"items": items})
+
+    api.answers = {"quotes": quotes, "top-assets": suggestions}
+    saved = [f"W{index}" for index in range(100)]
+    _store(page, watchlist=[{"symbol": s, "asset_type": "stock"} for s in saved])
+    _open(page, "")
+    expect(_rows(page, "watchlist")).to_have_count(100)
+    expect(_rows(page, "suggested")).to_have_count(12)
+
+    page.get_by_role("radio", name="Stocks").check(force=True)
+    expect(_announced(page)).to_contain_text("100 on your watchlist")
+    page.get_by_role("radio", name="All").check(force=True)
+    _rows(page, "watchlist").first.get_by_role("button").click()
+    expect(_rows(page, "watchlist")).to_have_count(99)
+    asked = [symbol for one in api.requests("quotes") for symbol in one["symbols"].split(",")]
+    assert len(asked) == len(set(asked))
+    assert len(asked) <= 118
 
 
 @pytest.mark.parametrize("stored", ["{broken", "null", '{"a": 1}', '[null, {"symbol": 5}, "x"]'])
@@ -962,13 +1389,21 @@ def test_the_opening_plays_once(new_page) -> None:
     page.wait_for_function("() => window.played === 1")
 
 
+# A laptop of 1280 by 1024 at 400% zoom.
+ZOOMED_IN = {"width": 320, "height": 256}
+
+
 @pytest.mark.parametrize(
-    ("address", "motion"),
-    [("#/stock/XMPL", "no-preference"), ("", "reduce")],
-    ids=["deep-link", "reduced-motion"],
+    ("address", "options"),
+    [
+        ("#/stock/XMPL", {}),
+        ("", {"reduced_motion": "reduce"}),
+        ("", {"viewport": ZOOMED_IN}),
+    ],
+    ids=["deep-link", "reduced-motion", "zoomed-in"],
 )
-def test_the_opening_stays_away(new_page, address, motion) -> None:
-    page = new_page(first_visit=True, reduced_motion=motion)
+def test_the_opening_stays_away(new_page, address, options) -> None:
+    page = new_page(first_visit=True, **options)
     Api(page)
     _count_openings(page)
     _open(page, address)
@@ -985,6 +1420,44 @@ def test_the_real_opening_can_be_skipped(new_page) -> None:
     expect(page.get_by_role("button", name="Skip")).to_have_count(0)
     expect(page.get_by_role("heading", level=1)).to_be_focused()
     expect(_rows(page, "suggested")).to_have_count(6)
+
+
+def test_the_opening_is_only_words_where_the_figure_has_no_room(new_page) -> None:
+    page = new_page(viewport=ZOOMED_IN)
+    Api(page)
+    _open(page, "#/how")
+    page.get_by_role("button", name="Play the opening").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_role("button", name="See today's ranges")).to_be_focused()
+    expect(dialog.get_by_text("Until 19 February 2020 this range had held")).to_be_visible()
+    expect(dialog.locator("canvas")).to_be_hidden()
+    expect(dialog.get_by_role("button", name="Play again")).to_be_hidden()
+    # Turned, or zoomed out: then there is room, and the film starts.
+    page.set_viewport_size(DESKTOP)
+    expect(dialog.get_by_role("button", name="Skip")).to_be_focused()
+
+
+INKS_ON_CANVAS = """(canvas) => {
+  const { width, height } = canvas;
+  const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
+  const pixels = new Uint32Array(data.buffer);
+  return new Set(pixels.filter((_, index) => index % 7 === 0)).size;
+}"""
+
+
+def test_the_opening_and_the_past_tests_keep_their_inks_in_forced_colors(new_page) -> None:
+    page = new_page(forced_colors="active")
+    Api(page)
+    _open(page, "#/stock/XMPL")
+    page.get_by_test_id("past-tests").scroll_into_view_if_needed()
+    expect(page.locator(".past-tests-figure")).to_have_attribute("data-state", "ready")
+    assert page.locator(".past-tests-map").evaluate(INKS_ON_CANVAS) > 5
+    _open(page, "#/how")
+    page.get_by_role("button", name="Play the opening").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.locator("canvas")).to_be_visible()
+    page.wait_for_timeout(1500)
+    assert dialog.locator("canvas").evaluate(INKS_ON_CANVAS) > 5
 
 
 def test_how_it_works_shows_what_it_says(page, api) -> None:
@@ -1064,6 +1537,8 @@ def test_every_hold_rate_fits_on_a_phone(new_page, width) -> None:
     table = page.get_by_role("group", name="Table of past tests")
     table.scroll_into_view_if_needed()
     assert table.evaluate("e => e.scrollWidth - e.clientWidth") == 0
+    # And how many tests a rate rests on, in a column or in the heading of the row.
+    assert all(re.search(r"\d+ tests?|\t\d+\t", row) for row in table.inner_text().split("\n\n"))
 
 
 @pytest.mark.parametrize("view", VIEWS)
@@ -1077,6 +1552,37 @@ def test_nothing_sticks_out_sideways(page, api, view) -> None:
         if extra > 0:
             too_wide[width] = extra
     assert too_wide == {}
+
+
+LABELS_IN_THE_WAY = """() => {
+  const plate = document.querySelector(".plate-svg").getBoundingClientRect();
+  const labels = [...document.querySelectorAll(".plate-labels text")].filter((text) => text.textContent);
+  const boxes = labels.map((text) => ({ text: text.textContent, box: text.getBoundingClientRect() }));
+  const cut = boxes.filter(({ box }) => box.left < plate.left - 1 || box.right > plate.right + 1);
+  // Lines of text may share the empty edges of their boxes.
+  const meet = (a, b) => a.left < b.right && b.left < a.right
+    && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.3 * Math.min(a.height, b.height);
+  const pairs = boxes.flatMap((one, index) => boxes.slice(index + 1)
+    .filter((other) => meet(one.box, other.box)).map((other) => `${one.text} on ${other.text}`));
+  return [...cut.map(({ text }) => `cut: ${text}`), ...pairs];
+}"""
+
+
+@pytest.mark.parametrize("size", [16, 24, 32])
+@pytest.mark.parametrize("width", [390, 1280])
+def test_labels_on_the_chart_stay_apart_in_large_text(new_page, width, size) -> None:
+    page = new_page(viewport={"width": width, "height": 900})
+    Api(page)
+    _open(page, "#/stock/XMPL")
+    page.evaluate(f"() => {{ document.documentElement.style.fontSize = '{size}px'; }}")
+    expect(page.locator(".figure.plate")).to_have_attribute("data-state", "ready")
+    page.wait_for_timeout(400)
+    assert page.evaluate(LABELS_IN_THE_WAY) == []
+    assert page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+    label = page.locator(".plate-labels text").first
+    drawn = label.evaluate("e => e.getScreenCTM().a * parseFloat(getComputedStyle(e).fontSize)")
+    room = page.locator(".plate-stage").evaluate("e => e.clientWidth") / 280
+    assert drawn == pytest.approx(14 * min(size / 16, room), rel=0.01)
 
 
 AUDIT = (ROOT / "tests" / "web" / "helpers" / "audit.js").read_text(encoding="utf-8")
@@ -1194,6 +1700,7 @@ def test_an_update_waits_until_the_reader_reloads(page, api) -> None:
     page.add_init_script(FAKE_FIRST_VISIT_WITH_WAITING_UPDATE)
     page.goto("/#/how", wait_until="load")
     expect(page.get_by_test_id("update")).to_contain_text("A new version of Aurion is ready")
+    expect(_announced(page)).to_contain_text("A new version of Aurion is ready")
 
     # The first install claiming the page is expected and must not reload it.
     page.evaluate("() => { window.stayed = true; window.takeOver(); }")
@@ -1222,7 +1729,7 @@ def test_real_market(page) -> None:
 def test_real_forecast(page, address) -> None:
     _open(page, address)
     expect(_statement(page)).to_contain_text("Between", timeout=45_000)
-    expect(page.get_by_test_id("held")).to_contain_text("of 100 test days")
+    expect(page.get_by_test_id("record")).to_contain_text("In tests, the price ended inside")
     page.get_by_test_id("past-tests").scroll_into_view_if_needed()
     expect(page.locator(".past-tests-figure")).to_have_attribute("data-state", "ready")
     expect(page.get_by_test_id("failure")).to_have_count(0)

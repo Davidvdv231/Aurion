@@ -4,18 +4,34 @@
 import { announce } from "../announce.js";
 import { findMatches, isCancelled } from "../api.js";
 import { h, put } from "../dom.js";
+import { describeFailure } from "../failures.js";
 import { resolveText, toAsset, typedChoices } from "../matching.js";
+import { shownSymbol } from "../router.js";
 
 const TYPING_PAUSE = 180;
 const MAX_MATCHES = 7;
 const LIST_ID = "search-list";
 const HINT = "Type a symbol such as AAPL, or the name of a stock, fund or coin.";
 
+/** What the list holds, for a reader who cannot see it. */
+function countWords(matches, options) {
+  if (matches > 0) return matches === 1 ? "One match." : `${matches} matches.`;
+  if (options === 0) return "No matches.";
+  return `No matches. ${options === 1 ? "One way" : `${options} ways`} to open what you typed.`;
+}
+
+/** Why no names were found, and what still works. `options` counts the ways to open the typed text. */
+function failureWords(error, options) {
+  const isKnown = error.code === "offline" || error.code === "rate_limited";
+  const reason = isKnown ? describeFailure(error).title : "The search did not answer";
+  return `${reason}. ${options > 0 ? "You can still open what you typed." : "Try again in a moment."}`;
+}
+
 function matchOption(item) {
   const kind = item.asset_type === "crypto" ? "Coin" : item.exchange;
   return {
     asset: toAsset(item),
-    content: [h("b", {}, item.symbol), h("span", {}, item.name), h("span", { class: "option-kind" }, kind)],
+    content: [h("b", {}, shownSymbol(item.symbol)), h("span", {}, item.name), h("span", { class: "option-kind" }, kind)],
   };
 }
 
@@ -60,6 +76,9 @@ class SearchBox {
     clearTimeout(this.#timer);
     this.#lookup?.abort();
     this.#list.hidden = true;
+    this.#hint.hidden = true;
+    // It also describes the field, so a passing failure must not stay in it.
+    this.#hint.textContent = HINT;
     this.#options = [];
     this.#active = -1;
     this.#input.setAttribute("aria-expanded", "false");
@@ -69,7 +88,6 @@ class SearchBox {
   #open(asset) {
     this.#close();
     this.#input.value = "";
-    this.#hint.hidden = true;
     this.#input.blur();
     this.#onOpen(asset);
   }
@@ -86,10 +104,21 @@ class SearchBox {
     nodes[index].scrollIntoView({ block: "nearest" });
   }
 
-  #show() {
-    const { text, matches: found } = this.#found;
+  #show(text, found) {
+    this.#found = { text, matches: found };
     const matches = found.slice(0, MAX_MATCHES);
-    this.#options = [...matches.map(matchOption), ...typedChoices(text, found).map(typedOption)];
+    this.#offer([...matches.map(matchOption), ...typedChoices(text, found).map(typedOption)]);
+    announce(countWords(matches.length, this.#options.length));
+  }
+
+  /** The names could not be looked up. That is not the same as no match, so it is said. */
+  #fail(text, error) {
+    this.#offer(typedChoices(text, []).map(typedOption));
+    this.#say(failureWords(error, this.#options.length));
+  }
+
+  #offer(options) {
+    this.#options = options;
     this.#active = -1;
     this.#input.removeAttribute("aria-activedescendant");
     put(this.#list, this.#options.map(({ asset, content }, index) => h("li", {
@@ -100,7 +129,6 @@ class SearchBox {
     }, content)));
     this.#list.hidden = this.#options.length === 0;
     this.#input.setAttribute("aria-expanded", String(!this.#list.hidden));
-    announce(matches.length === 1 ? "One match." : `${matches.length} matches.`);
   }
 
   #typed() {
@@ -120,10 +148,9 @@ class SearchBox {
     const own = new AbortController();
     this.#lookup = own;
     try {
-      this.#found = { text, matches: await findMatches(text, own.signal) };
-      this.#show();
+      this.#show(text, await findMatches(text, own.signal));
     } catch (error) {
-      if (!isCancelled(error)) throw error;
+      if (!isCancelled(error)) this.#fail(text, error);
     }
   }
 
@@ -149,20 +176,33 @@ class SearchBox {
       if (asset) this.#open(asset);
       else this.#explain();
     } catch (error) {
-      if (!isCancelled(error)) throw error;
+      if (!isCancelled(error)) this.#openUnseen(text, error);
     } finally {
       this.#form.removeAttribute("aria-busy");
     }
   }
 
-  #explain() {
-    this.#hint.hidden = false;
+  /** Without names only a symbol in capitals says what was meant. Anything else is for the reader to choose. */
+  #openUnseen(text, error) {
+    const asset = text === text.toUpperCase() && resolveText(text, []);
+    if (asset) return this.#open(asset);
     this.#input.focus();
-    announce(HINT);
+    this.#fail(text, error);
+  }
+
+  #explain() {
+    this.#input.focus();
+    this.#say(HINT);
+  }
+
+  #say(text) {
+    this.#hint.textContent = text;
+    this.#hint.hidden = false;
+    announce(text);
   }
 
   #key(event) {
-    if (event.key === "Escape" && !this.#list.hidden) {
+    if (event.key === "Escape" && !(this.#list.hidden && this.#hint.hidden)) {
       event.preventDefault();
       this.#close();
       return;

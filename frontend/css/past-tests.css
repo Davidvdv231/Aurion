@@ -2,6 +2,7 @@
 
 .past-tests {
   --hatch: repeating-linear-gradient(135deg, var(--miss) 0 2.12px, transparent 2.12px 4.24px);
+  --hatch-above: repeating-linear-gradient(45deg, var(--miss) 0 2.65px, transparent 2.65px 3.67px, var(--miss) 3.67px 6.36px);
   color: var(--ink);
   font: var(--text-body) var(--font-measured);
 }
@@ -80,6 +81,10 @@
   background-color: color-mix(in srgb, var(--miss) var(--share), var(--plate));
 }
 
+.past-tests-swatch.is-above {
+  background-image: var(--hatch-above);
+}
+
 .past-tests-swatch.is-below {
   background-image: var(--hatch);
 }
@@ -125,11 +130,18 @@
 
 .past-tests.is-narrow .past-tests-turns {
   left: 0;
+  gap: var(--space-1);
 }
 
 .past-tests.is-narrow .past-tests-turns .button {
   flex: 1 1 auto;
-  padding-inline: var(--space-2);
+  padding-inline: var(--space-1);
+}
+
+.past-tests.is-narrow .past-tests-long,
+.past-tests:not(.is-narrow) .past-tests-short,
+.past-tests-count {
+  display: none;
 }
 
 .past-tests .button.is-waiting {
@@ -381,7 +393,7 @@
   }
 }
 
-/* Every hold rate stays on the screen of a small phone. */
+/* Every hold rate stays on the screen of a small phone, and the number of tests behind it too. */
 @container (max-width: 640px) {
   .past-tests-table th {
     white-space: normal;
@@ -410,6 +422,27 @@
 @container (max-width: 310px) {
   .past-tests-table tr > :nth-child(2) {
     display: none;
+  }
+
+  .past-tests-count {
+    display: block;
+    color: var(--ink2);
+    font-weight: 400;
+  }
+}
+
+/* The figure says what it means in its own colours. It brings its own ground, because the theme that a
+   reader chose can be the opposite of the colours of the system. */
+@media (forced-colors: active) {
+  .past-tests-legend,
+  .past-tests-stage,
+  .past-tests-time {
+    forced-color-adjust: none;
+    background: var(--page);
+  }
+
+  .past-tests-picture {
+    forced-color-adjust: none;
   }
 }
 

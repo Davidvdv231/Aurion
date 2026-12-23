@@ -84,11 +84,19 @@ function nameCamera({ width, height, wide }) {
   return { unit, camera: { x0: left + SYMBOL.lineEnd * unit, y0, kx: CLOSE_DAY * unit, ky: 4.6 * unit } };
 }
 
-/** Screen room for the whole figure, with space for the labels at its right. */
-function room({ width, height, wide, textTop, scale }) {
+/** From the last column to its labels, in pixels on a screen of 1440 by 900. */
+export const LABEL_GAP = 12;
+
+/** Room for the widest label, in the sizes that scene.js uses: "+4.8%" and "bottom of the range". */
+const labelRoom = ({ wide, scale }) => LABEL_GAP * scale + (wide ? Math.max(78 * scale, 126 * Math.max(scale, 1)) : 58 * scale);
+
+/** Screen room for the whole figure. The labels at its right end at the margin of the page. */
+function room(screen) {
+  const { width, height, wide, textTop, margin, scale } = screen;
+  const right = width - margin - labelRoom(screen);
   return wide
-    ? { left: width * 0.46, right: width - Math.max(166 * scale, 152), top: 84 * scale, bottom: height - 76 * scale }
-    : { left: width * 0.27, right: width - 76 * scale, top: 84 * scale, bottom: textTop - 62 * scale };
+    ? { left: width * 0.46, right, top: 84 * scale, bottom: height - 76 * scale }
+    : { left: width * 0.27, right, top: 84 * scale, bottom: textTop - 62 * scale };
 }
 
 /**

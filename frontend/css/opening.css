@@ -195,6 +195,38 @@
   }
 }
 
+/* A window at 400% zoom: the words alone, in full, on a page that scrolls. */
+@media (max-width: 480px) and (max-height: 350px) {
+  .opening-figure,
+  .opening-skip,
+  .opening-caption {
+    display: none;
+  }
+
+  .opening .opening-stage {
+    grid-template-rows: auto;
+    align-content: center;
+    padding-block: 24px;
+  }
+
+  .opening .opening-words {
+    grid-row: 1;
+    max-width: none;
+  }
+
+  .opening .opening-note {
+    display: block;
+  }
+}
+
+/* The film and its words lie on the same ground, in the colours of the theme that the reader chose. */
+@media (forced-colors: active) {
+  .opening,
+  .opening::backdrop {
+    forced-color-adjust: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .opening-words > *,
   .opening-words > .is-shown {

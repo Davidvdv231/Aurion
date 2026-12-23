@@ -6,10 +6,10 @@
 import { h, put, s } from "../dom.js";
 import { count, day as longDay } from "../format.js";
 import { easeOut } from "../numbers.js";
-import { statement } from "../words.js";
+import { record, statement } from "../words.js";
 import { createColumn, setTones } from "./column.js";
 import { plateExposure, toneStops } from "./density.js";
-import { measureText, whenFontsArrive } from "./measure.js";
+import { measureText, textScale, whenFontsArrive } from "./measure.js";
 import { blend, createTicker, mayMove } from "./motion.js";
 import { edgePoints, layoutPlate, middleOf, readForecast } from "./plate-layout.js";
 import { createReader } from "./plate-reader.js";
@@ -24,7 +24,9 @@ const FIRST_HEIGHT = 0.15;
 const CROSS = 3.5;
 
 /** On paper the plate gets its own layout, so that its words can be read there. */
-const PAPER = { clientWidth: 690, clientHeight: 430 };
+const PAPER = { width: 690, height: 430, scale: 1 };
+/** The narrowest layout in which all labels have a place. */
+const NARROWEST = 280;
 
 let plates = 0;
 
@@ -47,8 +49,8 @@ function crosses({ ticks, dates, width }) {
 function describe(forecast) {
   const { history } = forecast;
   const { text } = statement(forecast);
-  if (history.length === 0) return `${text}.`;
-  return `A chart of ${count(history.length)} daily closes up to ${longDay(history.at(-1).date)}, then a range that gets wider every day. ${text}, on 8 days out of 10.`;
+  if (history.length === 0) return `${text}. ${record(forecast.evaluation).title}.`;
+  return `A chart of ${count(history.length)} daily closes up to ${longDay(history.at(-1).date)}, then a range that gets wider every day. ${text}. ${record(forecast.evaluation).title}.`;
 }
 
 /** The few numbers that decide where every mark is. */
@@ -68,6 +70,7 @@ class Plate {
   #span;
   #overlay = null;
   #layout = null;
+  #drawnAt = null;
   #columns = [];
   #size;
   #reader;
@@ -173,24 +176,33 @@ class Plate {
     return column;
   }
 
-  #resize() {
+  /** The size of the figure, in units that grow with the text size of the reader. */
+  #sizeOnScreen() {
     const { clientWidth, clientHeight } = this.#stage;
-    if (clientWidth !== this.#layout?.width || clientHeight !== this.#layout?.height) this.#draw(false);
+    const scale = textScale(clientWidth, NARROWEST);
+    return { width: clientWidth / scale, height: clientHeight / scale, scale };
   }
 
-  #draw(animate, { clientWidth: width, clientHeight: height } = this.#stage) {
+  #resize() {
+    const now = this.#sizeOnScreen();
+    if (Object.keys(now).some((key) => now[key] !== this.#drawnAt?.[key])) this.#draw(false);
+  }
+
+  #draw(animate, size = this.#sizeOnScreen()) {
     const { ahead } = this.#data;
+    const { width, height, scale } = size;
     if (width === 0 || height === 0 || ahead.length === 0) return;
     const layout = layoutPlate(this.#data, {
-      span: this.#span, width, height, dpr: window.devicePixelRatio || 1, overlay: this.#overlay, measure: measureText,
+      span: this.#span, width, height, dpr: (window.devicePixelRatio || 1) * scale, overlay: this.#overlay, measure: measureText,
     });
     this.#layout = layout;
+    this.#drawnAt = size;
     this.#svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     for (const [name, value] of Object.entries({ x: layout.left, y: 0, width, height })) this.#window.setAttribute(name, value);
     this.#crosses.setAttribute("d", crosses(layout));
     this.#styleLines(layout);
     drawLabels(this.#labels, layout);
-    this.#reader.show(layout, this.#data);
+    this.#reader.show(layout, this.#data, scale);
     this.#moveTo(viewOf(layout, ahead), animate);
   }
 
@@ -272,10 +284,12 @@ class Plate {
   #styleLines({ dashes, shown }) {
     this.#past.style.strokeWidth = shown > 260 ? 1.4 : shown > 90 ? 1.7 : 2;
     this.#svg.classList.toggle("plate-untested", dashes === null);
+    // These strokes keep their width at any scale, and with it the unit of their dashes is a pixel.
+    const { scale } = this.#drawnAt;
     for (const key of ["high", "low"]) {
       const { ink } = this.#lines[key];
-      ink.style.strokeDasharray = dashes ? `${round(dashes[key].drawn)} ${round(dashes[key].open)}` : "none";
-      ink.style.strokeDashoffset = dashes ? round(dashes[key].offset) : 0;
+      ink.style.strokeDasharray = dashes ? `${round(dashes[key].drawn * scale)} ${round(dashes[key].open * scale)}` : "none";
+      ink.style.strokeDashoffset = dashes ? round(dashes[key].offset * scale) : 0;
     }
   }
 }

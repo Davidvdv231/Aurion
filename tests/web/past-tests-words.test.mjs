@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { aside, dayTicks, monthTicks, withoutOverlap } from "../../frontend/js/past-tests/axes.js";
 import { endedOutside, storyOf } from "../../frontend/js/past-tests/measures.js";
-import { distance, finding, groupName, heldText, howToRead, overlap, quarterName, tell } from "../../frontend/js/past-tests/words.js";
+import { distance, finding, groupName, heldText, howToRead, howToTurn, overlap, quarterName, tell } from "../../frontend/js/past-tests/words.js";
 import { fixture } from "./helpers/fixtures.mjs";
 
 const ORIGINS = ["2026-03-30", "2026-03-31", "2026-04-01", "2026-04-02"];
@@ -28,6 +28,12 @@ test("the sentence about a recorded answer holds only numbers from that answer",
   assert.ok(text.startsWith(`${ended.missed} of ${history.moves.length} tests`), text);
   assert.ok(overlap(history).includes(`only ${history.independent_windows} of these ${history.moves.length}`));
   assert.ok(howToRead(history).includes(`to ${history.horizon_days} at the bottom`));
+});
+
+test("only a reader who can use them is told about keys", () => {
+  assert.match(howToTurn(true), /arrow keys.*\+ and - /);
+  assert.match(howToTurn(false), /pinch/);
+  assert.doesNotMatch(howToTurn(false), /keys|\+/);
 });
 
 test("a distance names the edge it was close to", () => {

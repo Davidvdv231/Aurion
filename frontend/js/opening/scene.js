@@ -8,7 +8,7 @@ import { css, mix } from "../past-tests/inks.js";
 import { drawName, drawSymbol } from "./mark.js";
 import { replay } from "./replay.js";
 import {
-  MOMENTS, NAME, SYMBOL, cameraAt, cameras, dashes, developed, penDay, priceDay, progress, restAt, toneOfPart,
+  LABEL_GAP, MOMENTS, NAME, SYMBOL, cameraAt, cameras, dashes, developed, penDay, priceDay, progress, restAt, toneOfPart,
 } from "./timeline.js";
 
 const LEVELS = ["50", "80", "95"];
@@ -241,7 +241,7 @@ function drawAxis(ctx, time, view, camera, inks) {
   const { scale, wide, height } = view;
   const shown = easeBoth(progress(time, MOMENTS.edges));
   if (shown === 0) return;
-  const left = camera.x0 + (replay.horizon + 0.5) * camera.kx + 12 * scale;
+  const left = camera.x0 + (replay.horizon + 0.5) * camera.kx + LABEL_GAP * scale;
   const small = SMALL * Math.max(scale, 1);
   const estimate = { size: (wide ? 30 : 23) * scale, family: FAMILIES.estimate, weight: 300, color: css(inks.ink) };
   const note = { size: small, color: css(inks.ink2) };

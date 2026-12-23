@@ -54,7 +54,7 @@ export function readForecast(forecast) {
     })),
     shape: ahead.length ? shapeOf(ahead.at(-1)) : FITTED_SHAPE,
     hasMiddle: ahead.some((point) => Math.abs(move(point.predicted)) > SAME) && forecast.engine_used === "ml",
-    held: forecast.evaluation.range_verdict === "untested" ? null : forecast.evaluation.range_held,
+    held: forecast.evaluation.range_verdict === "untested" ? null : forecast.evaluation.range_held_last_day,
   };
 }
 

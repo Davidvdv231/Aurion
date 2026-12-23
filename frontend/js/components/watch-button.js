@@ -4,6 +4,7 @@ import { announce } from "../announce.js";
 import { h } from "../dom.js";
 import { isWatched, toggleWatched } from "../library.js";
 import { showMessage } from "../messages.js";
+import { shownSymbol } from "../router.js";
 import { icon } from "./icons.js";
 
 const NOT_STORED = "This browser does not let Aurion store anything. Your watchlist lasts until you close this page.";
@@ -14,7 +15,8 @@ const FULL = "Your watchlist is full. Remove an asset first.";
  * Returns { element, refresh() }: the same asset can stand in two lists.
  */
 export function createWatchButton(asset, { withText = false, onChange = null } = {}) {
-  const name = asset.name && asset.name !== asset.symbol ? `${asset.name} (${asset.symbol})` : asset.symbol;
+  const symbol = shownSymbol(asset.symbol);
+  const name = asset.name && asset.name !== asset.symbol ? `${asset.name} (${symbol})` : symbol;
   const label = h("span", {});
   const element = h("button", { type: "button", class: `button watch${withText ? "" : " button-icon"}` },
     icon("bookmark"), withText && label);

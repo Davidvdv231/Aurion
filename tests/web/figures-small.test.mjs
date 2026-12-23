@@ -3,10 +3,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { marksFromZero } from "../../frontend/js/figures/compare.js";
-import { adjustmentWords } from "../../frontend/js/figures/drivers.js";
 import { layoutMini, SHOWN } from "../../frontend/js/figures/mini.js";
 import { orderPeriods, outcomeOf, sharedScale } from "../../frontend/js/figures/similar.js";
-import { countOf, placeMarks } from "../../frontend/js/figures/tally.js";
+import { placeMarks } from "../../frontend/js/figures/tally.js";
 
 const { quotes } = JSON.parse(readFileSync(new URL("../fixtures/api/quotes.json", import.meta.url), "utf8"));
 const numbersIn = (path) => path.match(/-?\d+(\.\d+)?/g).map(Number);
@@ -15,11 +14,6 @@ const heightOfLast = ({ layers }) => {
   const [, top, , bottom] = numbersIn(column);
   return bottom - top;
 };
-
-test("the tally counts out of 100 and knows what was not tested", () => {
-  assert.deepEqual(countOf({ range_verdict: "too_narrow", range_held: 0.7119, range_level: 0.8 }), { held: 71, target: 80 });
-  assert.deepEqual(countOf({ range_verdict: "untested", range_held: null, range_level: 0.8 }), { held: null, target: 80 });
-});
 
 test("one hundred marks fit any width, in tens, on whole device pixels", () => {
   for (const width of [120, 280, 335, 410, 560]) for (const dpr of [1, 1.5, 2, 3]) {
@@ -40,6 +34,20 @@ test("minis share one scale, so a wild asset is drawn taller than a calm one", (
   const [calm, wild] = [0.05, 0.1].map((half) => heightOfLast(layoutMini(withRange(half), 280, 72)));
   assert.ok(Math.abs(wild / calm - 2) < 0.03, `${wild} against ${calm}`);
   assert.ok(Math.abs(calm - ((0.1 * 2.39) / 1.34 / SHOWN) * 72) < 0.3);
+});
+
+test("the whole line and the whole range of a mini lie inside it, however wild the asset", () => {
+  const quote = quotes[0];
+  const spark = Array.from({ length: 60 }, (_, index) => quote.last_close * Math.exp(1.4 - (1.4 * index) / 59));
+  const range = { ...quote.range, lower: quote.last_close * 0.4, upper: quote.last_close * 2.5 };
+  for (const wild of [{ ...quote, spark }, { ...quote, range }, { ...quote, spark, range }, ...quotes]) for (const [width, height] of [[180, 72], [335, 56]]) {
+    const ys = [...layoutMini(wild, width, height).past.matchAll(/[ML]\S+ (\S+?)(?=[ML]|$)/g)].map(([, y]) => Number(y));
+    assert.equal(ys.length, wild.spark.length);
+    // Two points of the line give the scale, and so the places of the ends of the range.
+    const [high, low] = [Math.max, Math.min].map((pick) => Math.log(pick(...wild.spark)));
+    const placeOf = (price) => Math.min(...ys) + ((high - Math.log(price)) / (high - low)) * (Math.max(...ys) - Math.min(...ys));
+    for (const y of [...ys, placeOf(wild.range.lower), placeOf(wild.range.upper)]) assert.ok(y >= 1 && y <= height - 1, `${y} of ${height}`);
+  }
 });
 
 test("a mini has finite places for every quote, a constant price and an empty past", () => {
@@ -71,12 +79,4 @@ test("the scale of misses starts at zero with a few round marks", () => {
     assert.equal(marks[0], 0);
     assert.ok(marks.length >= 2 && marks.length <= 6 && marks.at(-1) <= largest, `${largest}: ${marks}`);
   }
-});
-
-test("a fall widens, a rise narrows, and coins are left alone", () => {
-  assert.equal(adjustmentWords(6, "stock").value, "6.0% wider");
-  assert.equal(adjustmentWords(-14.6, "stock").value, "14.6% narrower");
-  assert.equal(adjustmentWords(0, "stock").value, "No change");
-  assert.equal(adjustmentWords(null, "crypto").value, "No change");
-  assert.match(adjustmentWords(0, "crypto").text, /Coins/);
 });

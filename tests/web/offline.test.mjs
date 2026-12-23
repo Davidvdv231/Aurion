@@ -106,6 +106,31 @@ test("a failing server does not overwrite the copy", async () => {
   assert.equal(await worker.stored.get("aurion-v0.7.0").get("/js/main.js").text(), "copy");
 });
 
+test("a gateway that has no server behind it does not hide the copy", async () => {
+  for (const status of [502, 503, 504]) {
+    const worker = startWorker({ network: async () => new Response("Bad Gateway", { status }) });
+    await worker.send("install");
+    assert.equal(await (await worker.send("fetch", request("/js/main.js"))).text(), "copy", `${status}`);
+    assert.equal(await (await worker.send("fetch", request("/", "navigate"))).text(), "copy", `${status}`);
+    assert.equal(await worker.stored.get("aurion-v0.7.0").get("/js/main.js").text(), "copy");
+  }
+});
+
+test("other failures of the server stay visible, and so does a gateway failure without a copy", async () => {
+  const failing = startWorker({ network: async () => new Response("broken", { status: 500 }) });
+  await failing.send("install");
+  assert.equal(await (await failing.send("fetch", request("/", "navigate"))).text(), "broken");
+  const empty = startWorker({ network: async () => new Response("Bad Gateway", { status: 502 }) });
+  assert.equal((await empty.send("fetch", request("/", "navigate"))).status, 502);
+  assert.equal((await empty.send("fetch", request("/js/main.js"))).status, 502);
+});
+
+test("a gateway failure of the API reaches the page", async () => {
+  const worker = startWorker({ network: async () => new Response("Bad Gateway", { status: 502 }) });
+  await worker.send("install");
+  assert.equal((await worker.send("fetch", request("/api/health"))).status, 502);
+});
+
 test("requests that change something are left alone", async () => {
   const worker = startWorker();
   assert.equal(await worker.send("fetch", request("/api/predict", "cors", "POST")), null);

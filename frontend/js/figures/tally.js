@@ -1,8 +1,7 @@
-// One hundred marks: tall where the range held, short where it missed, and a line at the number it
-// was built for. A picture of a count, so it says the count in words as well.
+// One hundred marks: tall for a price inside the range, short for one outside it, and a line at the
+// number the range was built for. A picture of a count, so it says the count in words as well.
 
 import { put, s } from "../dom.js";
-import { outOf100 } from "../format.js";
 
 const MARKS = 100;
 const TEN = 10;
@@ -23,23 +22,16 @@ export function placeMarks(width, dpr = 1) {
   return { mark, xs: Array.from({ length: MARKS }, (_, index) => left(index)), between: (count) => (left(count - 1) + mark + left(count)) / 2 };
 }
 
-/** { held, target }, where `held` is null for a range that was not tested. */
-export function countOf(evaluation) {
-  const isTested = evaluation.range_verdict !== "untested" && Number.isFinite(evaluation.range_held);
-  return { held: isTested ? outOf100(evaluation.range_held) : null, target: outOf100(evaluation.range_level) };
-}
+const describe = ({ held, target }) =>
+  `One hundred marks: ${held} for a price inside the range, ${MARKS - held} for one outside it, and a line at ${target}.`;
 
-function describe({ held, target }) {
-  if (held === null) return `This range has not been tested. It is built to hold on ${target} of 100 days.`;
-  return `The range held on ${held} of 100 test days and missed on ${MARKS - held}. It is built to hold on ${target}.`;
-}
-
-export function createTally(container, evaluation) {
+/** `held` and `target` are numbers out of 100. Returns { update({ held, target }), destroy() }. */
+export function createTally(container, { held, target: wanted }) {
   const marks = Array.from({ length: MARKS }, () => s("rect", { class: "tally-mark", y: 0, height: HEIGHT }));
   const gap = s("rect", { class: "tally-gap", y: -REACH, height: HEIGHT + 2 * REACH, width: 5 });
   const target = s("rect", { class: "tally-target", y: -REACH, height: HEIGHT + 2 * REACH, width: 2 });
   const svg = s("svg", { class: "tally", role: "img" }, marks, gap, target);
-  let shown = countOf(evaluation);
+  let shown = { held, target: wanted };
   put(container, svg);
 
   function place() {
@@ -59,7 +51,7 @@ export function createTally(container, evaluation) {
   function count() {
     svg.setAttribute("aria-label", describe(shown));
     marks.forEach((element, index) => {
-      element.dataset.day = shown.held === null ? "unknown" : index < shown.held ? "held" : "missed";
+      element.dataset.day = index < shown.held ? "held" : "missed";
     });
   }
 
@@ -69,7 +61,7 @@ export function createTally(container, evaluation) {
   size.observe(svg);
   return {
     update(next) {
-      shown = countOf(next);
+      shown = next;
       count();
       place();
     },

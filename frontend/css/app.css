@@ -74,6 +74,10 @@
   padding-bottom: var(--space-4);
 }
 
+.list-foot {
+  padding-top: var(--space-4);
+}
+
 .rows, .row-head {
   font-variant-numeric: tabular-nums;
 }
@@ -179,6 +183,7 @@
 
 .cell-record > p:first-child {
   line-height: 1.35;
+  text-wrap: balance;
 }
 
 .row-failed .cell-failure {
@@ -209,7 +214,6 @@
 }
 
 .ticker {
-  margin-left: 10px;
   font-weight: 400;
   color: var(--ink2);
 }
@@ -222,6 +226,10 @@
 
 .close-line b {
   color: var(--ink);
+}
+
+.close-note {
+  display: block;
 }
 
 .identity-actions {
@@ -266,8 +274,20 @@
   transition: opacity var(--time-settle) var(--ease-out);
 }
 
+/* In one piece, unless larger text makes that piece wider than the screen. */
+.statement .keep {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+}
+
 .statement .line {
   display: block;
+}
+
+.asset .field, .asset .select, .asset select {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .statement .ghost {
@@ -307,8 +327,9 @@
   margin-block: var(--space-3) 6px;
 }
 
-.record-held {
+.record-detail {
   margin-bottom: var(--space-1);
+  text-wrap: balance;
 }
 
 .settings {
@@ -366,7 +387,7 @@
 }
 
 .plate-place {
-  min-height: 450px;
+  min-height: 28.125rem;
   margin-top: var(--space-3);
 }
 
@@ -412,6 +433,10 @@
 
 .past-tests-place {
   min-height: 420px;
+}
+
+.past-tests-place[data-untested="true"] {
+  min-height: 0;
 }
 
 .past-tests-place .figure-failure {
@@ -543,20 +568,12 @@
 
 @media (max-width: 1200px) {
   .row {
-    grid-template-columns: minmax(150px, 1fr) 116px minmax(220px, 1.3fr) minmax(190px, 1fr) var(--target);
-    gap: 0 var(--space-5);
+    grid-template-columns: minmax(110px, 1fr) 100px minmax(112px, 0.9fr) 184px minmax(162px, 1.1fr) var(--target);
+    gap: 0 var(--space-4);
   }
 
-  .row .cell-mini, .row-head span:nth-child(3) {
-    display: none;
-  }
-
-  .row-failed .cell-failure {
-    grid-column: 2 / 4;
-  }
-
-  .row-failed .watch {
-    grid-column: 5;
+  .row-range {
+    font-size: 1.25rem;
   }
 
   .part {
@@ -593,7 +610,6 @@
   }
 
   .row .cell-mini {
-    display: block;
     grid-column: 1 / -1;
     grid-row: 2;
   }
@@ -629,6 +645,10 @@
 
   .mini {
     height: 56px;
+  }
+
+  .row-range {
+    font-size: 1.5rem;
   }
 
   .identity {
@@ -723,7 +743,7 @@
   }
 
   .statement {
-    font-size: clamp(2.25rem, 11.6vw, 3.375rem);
+    font-size: clamp(min(2.25rem, 14vw), 11.6vw, 3.375rem);
     min-height: 3.12em;
   }
 
@@ -753,12 +773,12 @@
   }
 
   .plate-place {
-    min-height: 372px;
+    min-height: min(23.25rem, 465px);
   }
 }
 
 @media (forced-colors: active) {
-  .ghost, .key, .held-bar {
+  .ghost {
     forced-color-adjust: none;
   }
 

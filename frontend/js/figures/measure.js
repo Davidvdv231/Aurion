@@ -6,7 +6,15 @@ export const FAMILIES = {
 };
 const USED = ["400 14px Overpass", "700 14px Overpass", '300 32px "Averia Serif Libre"'];
 
+const NORMAL_TEXT = 16;
+
 let context = null;
+
+/** How much larger than normal the reader wants text. A figure is never laid out narrower than `least`. */
+export function textScale(width, least) {
+  const wanted = parseFloat(getComputedStyle(document.documentElement).fontSize) / NORMAL_TEXT;
+  return Math.max(1, Math.min(wanted, width / least));
+}
 
 export function measureText(text, { size, weight = 400, family = "measured" }) {
   context ??= document.createElement("canvas").getContext("2d");

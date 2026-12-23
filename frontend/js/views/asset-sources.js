@@ -2,6 +2,7 @@
 
 import { h, put } from "../dom.js";
 import { count, currencyName, day, moment, sentence } from "../format.js";
+import { LAST_CLOSE_USED, WILD_STRETCHES } from "../words.js";
 
 function provider(name) {
   const source = name.replace(/^cache:/, "");
@@ -27,7 +28,7 @@ function facts(forecast) {
     : "Not included in this answer";
   return [
     ["Prices from", provider(source.market_data)],
-    ["Last trading day", day(source.as_of)],
+    [LAST_CLOSE_USED, day(source.as_of)],
     ["History used", used],
     ["Prices in", currencyLine(forecast)],
     ["Data check", qualityLine(source)],
@@ -43,7 +44,7 @@ export function createSources() {
       h("div", { class: "part-say" },
         h("h2", { id: "sources-title" }, "Sources and limits"),
         h("p", {}, "The range is made from past prices only. It knows nothing about news, earnings dates or how a company is doing."),
-        h("p", {}, "When the next 30 trading days were more than a quarter wilder than the last 60, ranges like this one held on 66% of days, not 80%."),
+        h("p", {}, WILD_STRETCHES),
         disclaimer),
       h("div", { class: "part-show" }, list)),
     show(forecast) {

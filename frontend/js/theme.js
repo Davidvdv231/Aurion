@@ -73,7 +73,7 @@
         "figures/plate-reader", "figures/column", "figures/density", "figures/measure", "figures/motion", "figures/scale", "numbers", "pointer",
       ],
     },
-    how: { first: ["views/how", "components/figure-slot", "components/lazy", "messages"], later: ["figures/tally", "format"] },
+    how: { first: ["views/how", "components/figure-slot", "components/lazy", "messages"], later: ["figures/tally"] },
     missing: { first: ["views/missing"], later: [] },
     opening: {
       first: [
@@ -104,10 +104,11 @@
     return /^#\/(stock|crypto)\/./.test(hash) ? "asset" : "missing";
   }
 
-  /** The same question as in opening-moment.js, which has the last word. */
+  /** The same questions as in main.js and opening-moment.js, which have the last word. */
   function isFirstVisit() {
+    const reasonsNotTo = ["(prefers-reduced-motion: reduce)", "(max-width: 480px) and (max-height: 350px)"];
     try {
-      return !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !localStorage.getItem("aurion-opening-seen");
+      return !reasonsNotTo.some((query) => window.matchMedia(query).matches) && !localStorage.getItem("aurion-opening-seen");
     } catch {
       return false;
     }

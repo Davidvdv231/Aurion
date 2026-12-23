@@ -1,6 +1,6 @@
 // Which asset someone means by what they typed. Pure functions.
 
-import { canonicalSymbol, isSymbol } from "./router.js";
+import { canonicalSymbol, isSymbol, shownSymbol } from "./router.js";
 
 const LOOKS_LIKE_SYMBOL = /^[A-Z0-9.^=_-]+$/;
 
@@ -13,7 +13,7 @@ export function mergeMatches(...lists) {
 export const toAsset = (item) => ({ assetType: item.asset_type, symbol: item.symbol, name: item.name });
 
 function isExact(item, text) {
-  return item.symbol === text || (item.asset_type === "crypto" && item.symbol === `${text}-USD`);
+  return item.symbol === text || (item.asset_type === "crypto" && shownSymbol(item.symbol) === `${text}-USD`);
 }
 
 /** "ing" names "ING Groep", but "f" does not name "Ferrari". */

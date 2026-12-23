@@ -20,6 +20,9 @@ export function canonicalSymbol(assetType, text) {
   return assetType === "crypto" && symbol && !symbol.includes("-") ? `${symbol}-USD` : symbol;
 }
 
+/** Yahoo adds a number to some coins: HYPE32196-USD. Links and requests need it, a reader does not. */
+export const shownSymbol = (symbol) => symbol.replace(/\d{4,}-USD$/, "-USD");
+
 function assetRoute(assetType, encodedSymbol, query) {
   let symbol;
   try {

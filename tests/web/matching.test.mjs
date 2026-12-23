@@ -22,6 +22,12 @@ test("Enter opens a symbol, a coin by its short name, or a company by its first 
   assert.equal(symbolFor("Apple"), "AAPL");
 });
 
+test("a coin whose Yahoo symbol carries a number opens by its short name too", () => {
+  const uniswap = { symbol: "UNI7083-USD", name: "Uniswap", asset_type: "crypto", score: 20 };
+  assert.equal(symbolFor("uni", [uniswap]), "UNI7083-USD");
+  assert.deepEqual(typedChoices("uni", [uniswap]).map(({ assetType }) => assetType), ["stock"]);
+});
+
 test("Enter never opens a company that only looks similar", () => {
   assert.equal(symbolFor("F"), "F");
   assert.equal(symbolFor("f"), "F");

@@ -34,11 +34,13 @@ function keep(answer) {
   saveRows(answer.quotes, answer.generated_at);
 }
 
-/** One { quote } or { failure } per asset, in the same order. Throws when no answer came at all. */
+/**
+ * One { quote } or { failure } per asset, in the same order. Throws when a request fails; what the
+ * others bring is kept, so a second try asks only for what is missing.
+ */
 export async function loadResults(assets, signal) {
   const missing = assets.filter((asset) => !isFresh(results.get(assetKey(asset))));
-  const answers = await Promise.all(chunks(missing, MAX_QUOTES).map((part) => fetchQuotes(part, signal)));
-  answers.forEach(keep);
+  await Promise.all(chunks(missing, MAX_QUOTES).map((part) => fetchQuotes(part, signal).then(keep)));
   return assets.map((asset) => results.get(assetKey(asset)) ?? { failure: { code: "quote_unavailable", retryable: true } });
 }
 

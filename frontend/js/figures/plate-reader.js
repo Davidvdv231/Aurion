@@ -76,10 +76,14 @@ class Reader {
   #onRead;
   #layout = null;
   #data = null;
+  /** Pixels per unit of the layout. */
+  #scale = 1;
   #day = null;
   #readout = h("div", { class: "plate-readout", "aria-hidden": "true", hidden: true });
   // A finger keeps its reading until the next touch outside the figure.
   #onOutside = (event) => !this.#stage.contains(event.target) && this.#clear();
+  // On the document, because a mouse reads the figure without giving it focus.
+  #onEscape = (event) => event.key === "Escape" && this.#clear();
 
   constructor(stage, line, { onRead }) {
     this.#stage = stage;
@@ -94,7 +98,8 @@ class Reader {
   }
 
   /** Read from this layout and these data from now on. */
-  show(layout, data) {
+  show(layout, data, scale = 1) {
+    this.#scale = scale;
     this.#layout = layout;
     this.#data = data;
     this.#setAttributes({ "aria-valuemin": 1 - layout.shown, "aria-valuemax": data.ahead.length });
@@ -104,6 +109,7 @@ class Reader {
 
   destroy() {
     document.removeEventListener("pointerdown", this.#onOutside);
+    document.removeEventListener("keydown", this.#onEscape);
   }
 
   #setAttributes(attributes) {
@@ -127,6 +133,7 @@ class Reader {
       h("dl", {}, rowsOf(reading, this.#data).map(([name, value, kind]) =>
         h("div", { "data-kind": kind || null }, h("dt", {}, name), h("dd", {}, value)))));
     this.#readout.hidden = false;
+    document.addEventListener("keydown", this.#onEscape);
     put(this.#line, ...drawReading(reading, this.#layout, this.#data));
     this.#movePanel();
     this.#describe(day);
@@ -134,26 +141,27 @@ class Reader {
   }
 
   #movePanel() {
-    const { offsetWidth: width, offsetHeight: height } = this.#readout;
+    const scale = this.#scale;
+    const [width, height] = [this.#readout.offsetWidth / scale, this.#readout.offsetHeight / scale];
     const { x, y } = placeReadout({ x: this.#layout.place.x(this.#day), isAhead: this.#day > 0, width, height, layout: this.#layout });
-    this.#readout.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    this.#readout.style.transform = `translate(${Math.round(x * scale)}px, ${Math.round(y * scale)}px)`;
   }
 
   #clear() {
     if (this.#day === null) return;
     this.#day = null;
     this.#readout.hidden = true;
+    document.removeEventListener("keydown", this.#onEscape);
     put(this.#line);
     this.#describe(0);
     this.#onRead?.(null);
   }
 
   #readPlace(x) {
-    if (this.#canRead()) this.#read(dayAt(x, this.#layout, this.#data.ahead.length));
+    if (this.#canRead()) this.#read(dayAt(x / this.#scale, this.#layout, this.#data.ahead.length));
   }
 
   #onKey(event) {
-    if (event.key === "Escape") this.#clear();
     const move = KEYS[event.key];
     if (!move || !this.#canRead() || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
@@ -161,5 +169,5 @@ class Reader {
   }
 }
 
-/** Makes `stage` readable; marks are drawn in the group `line`. Returns { show(layout, data), destroy() }. */
+/** Makes `stage` readable; marks are drawn in the group `line`. Returns { show(layout, data, scale), destroy() }. */
 export const createReader = (stage, line, options) => new Reader(stage, line, options);

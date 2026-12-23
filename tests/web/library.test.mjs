@@ -56,10 +56,19 @@ test("damaged entries are skipped and doubles counted once", () => {
   assert.deepEqual(library.watchlist(), []);
 });
 
+const manyStocks = (number) => Array.from({ length: number }, (_, index) => ({ symbol: `S${index}`, asset_type: "stock" }));
+
 test("a full watchlist refuses one more", () => {
-  for (let index = 0; index < 48; index += 1) library.toggleWatched({ assetType: "stock", symbol: `S${index}`, name: null });
+  localStorage.setItem("aurion-watchlist", JSON.stringify(manyStocks(100)));
   assert.equal(library.toggleWatched(APPLE).full, true);
-  assert.equal(library.watchlist().length, 48);
+  assert.equal(library.watchlist().length, 100);
+});
+
+test("a long watchlist from an earlier version loses only what the reader removes", () => {
+  localStorage.setItem("aurion-watchlist", JSON.stringify(manyStocks(60)));
+  assert.equal(library.watchlist().length, 60);
+  library.toggleWatched({ assetType: "stock", symbol: "S0", name: null });
+  assert.equal(JSON.parse(localStorage.getItem("aurion-watchlist")).length, 59);
 });
 
 test("the most recent assets come first, each once", () => {
@@ -96,6 +105,12 @@ test("market rows are kept per asset", () => {
   const rows = library.savedRows();
   assert.equal(rows.length, quotes.length);
   assert.equal(rows[0].madeAt, "2026-12-22T10:00:00Z");
+});
+
+test("a full watchlist and its suggestions all keep a copy of their row", () => {
+  const [quote] = fixture("quotes").quotes;
+  library.saveRows(manyStocks(112).map(({ symbol }) => ({ ...quote, symbol, requested_symbol: symbol })), "2026-12-22T10:00:00Z");
+  assert.equal(library.savedRows().length, 112);
 });
 
 test("without storage everything still works for this visit", async () => {

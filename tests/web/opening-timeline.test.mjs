@@ -3,15 +3,15 @@ import { test } from "node:test";
 
 import { replay } from "../../frontend/js/opening/replay.js";
 import {
-  CAPTIONS, MOMENTS, SYMBOL, advance, between, cameraAt, cameras, dashes, developed, penDay, priceDay, restAt, toneOfPart,
+  CAPTIONS, LABEL_GAP, MOMENTS, SYMBOL, advance, between, cameraAt, cameras, dashes, developed, penDay, priceDay, restAt, toneOfPart,
 } from "../../frontend/js/opening/timeline.js";
 
 const SCREENS = [
-  { width: 320, height: 568, wide: false, textTop: 330, scale: 0.75 },
-  { width: 375, height: 812, wide: false, textTop: 560, scale: 0.87 },
-  { width: 844, height: 390, wide: true, textTop: 200, scale: 0.6 },
-  { width: 1440, height: 900, wide: true, textTop: 620, scale: 1 },
-  { width: 2560, height: 1440, wide: true, textTop: 1000, scale: 1.4 },
+  { width: 320, height: 568, wide: false, textTop: 330, margin: 20, scale: 0.75 },
+  { width: 375, height: 812, wide: false, textTop: 560, margin: 21, scale: 0.87 },
+  { width: 844, height: 390, wide: true, textTop: 200, margin: 47, scale: 0.72 },
+  { width: 1440, height: 900, wide: true, textTop: 620, margin: 80, scale: 1 },
+  { width: 2560, height: 1440, wide: true, textTop: 1000, margin: 143, scale: 1.4 },
 ];
 const REACH = { up: Math.max(...replay.edges["95"].upper), down: Math.min(...replay.edges["95"].lower), low: replay.low.move };
 const FIRST_DAY = -20;
@@ -72,6 +72,16 @@ test("at the end the whole figure fits, with the lowest close above the words", 
     assert.ok(camera.x0 + replay.horizon * camera.kx < screen.width);
     assert.ok(camera.y0 - REACH.up * camera.ky > 0);
     assert.ok(camera.y0 - REACH.low * camera.ky < (screen.wide ? screen.height : screen.textTop));
+  }
+});
+
+test("the labels at the right end at the margin of the page", () => {
+  // Widths as a browser measures them, for the sizes that scene.js uses.
+  const widest = ({ wide, scale }) => (wide ? Math.max(70 * scale, 121 * Math.max(scale, 1)) : 54 * scale);
+  for (const screen of SCREENS) {
+    const { x0, kx } = cameraAt(MOMENTS.end, cameras(screen, REACH, replay.horizon));
+    const end = x0 + (replay.horizon + 0.5) * kx + LABEL_GAP * screen.scale + widest(screen);
+    assert.ok(end <= screen.width - screen.margin, `${end} of ${screen.width - screen.margin}`);
   }
 });
 

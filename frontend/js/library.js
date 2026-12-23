@@ -10,10 +10,12 @@ const RECENT = "aurion-recent";
 const FORECASTS = "aurion-forecasts";
 const ROWS = "aurion-rows";
 
-const MAX_WATCHED = 48;
+/** As in earlier versions and in the mobile app: a lower limit would cut lists that are already stored. */
+const MAX_WATCHED = 100;
 const MAX_RECENT = 6;
 const MAX_FORECASTS = 8;
-const MAX_ROWS = 60;
+/** A full watchlist and the suggestions under it. */
+const MAX_ROWS = 120;
 
 const asList = (value) => (Array.isArray(value) ? value : []);
 const isSame = (first, second) => first.assetType === second.assetType && first.symbol === second.symbol;

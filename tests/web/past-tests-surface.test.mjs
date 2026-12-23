@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { cutAtEdge } from "../../frontend/js/past-tests/crossing.js";
 import { testOf } from "../../frontend/js/past-tests/example.js";
-import { runsOf, toneIndex } from "../../frontend/js/past-tests/map.js";
+import { mapColors, paintMap, runsOf, toneIndex } from "../../frontend/js/past-tests/map.js";
 import { buildMesh, cuts } from "../../frontend/js/past-tests/relief.js";
 import { pathOf } from "../../frontend/js/past-tests/story.js";
 import { outline, surfaceOf, valueAt } from "../../frontend/js/past-tests/surface.js";
@@ -84,4 +84,31 @@ test("the range from the opening reads as a test that failed when the replay say
   const test = testOf(replay);
   assert.equal(test.findIndex((move) => Math.abs(move) > 100) + 1, replay.firstOutside["80"]);
   assert.equal(test.filter((move) => move < -100).length, replay.daysOutside);
+});
+
+/** A canvas that notes which cells every set of stripes may touch, and which way the stripes run. */
+function recorder() {
+  const notes = [];
+  let [cells, lines, start] = [[], [], null];
+  return {
+    notes,
+    save() {},
+    restore() {},
+    fillRect() {},
+    beginPath: () => { [cells, lines] = [[], []]; },
+    rect: (...box) => cells.push(box),
+    clip: () => notes.push({ cells }),
+    moveTo: (...point) => { start = point; },
+    lineTo: (x, y) => lines.push((x - start[0]) / (y - start[1])),
+    stroke: () => { notes.at(-1).slope = lines[0]; },
+  };
+}
+
+test("misses above and below the range have a mark of their own, whatever their colour", () => {
+  const inks = { page: [0, 0, 0], plate: [20, 20, 20], ink: [240, 240, 240], miss: [240, 100, 130], mark: [0, 0, 255] };
+  const ctx = recorder();
+  // The first test ends above the range, the second below it.
+  paintMap(ctx, [[0, 150], [0, -150]], mapColors(inks), { left: 0, top: 0, width: 20, depth: 20 }, 1);
+  const bySide = Object.fromEntries(ctx.notes.map(({ cells, slope }) => [cells[0][0] < 10 ? "above" : "below", Math.sign(slope)]));
+  assert.deepEqual(bySide, { above: 1, below: -1 });
 });

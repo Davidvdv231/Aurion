@@ -131,11 +131,12 @@ function offlineAnswer() {
   return new Response(JSON.stringify({ error }), { status: 503, headers: { "Content-Type": "application/json" } });
 }
 
-async function fromCache(path, isNavigation) {
+/** What a proxy answers while no server stands behind it, as during a deploy. */
+const GATEWAY_FAILURES = [502, 503, 504];
+
+async function copyOf(path, isNavigation) {
   const cache = await caches.open(CACHE_VERSION);
-  const copy = await cache.match(path);
-  const shell = isNavigation ? await cache.match("/index.html") : null;
-  return copy ?? shell ?? Response.error();
+  return await cache.match(path) ?? (isNavigation ? cache.match("/index.html") : undefined);
 }
 
 async function networkFirst(event, path, isAsset) {
@@ -146,8 +147,9 @@ async function networkFirst(event, path, isAsset) {
     // "no-cache" asks the server whether its copy changed, so all modules are of one version.
     response = await fetch(request, isNavigation ? undefined : { cache: "no-cache" });
   } catch {
-    return fromCache(path, isNavigation);
+    return await copyOf(path, isNavigation) ?? Response.error();
   }
+  if (GATEWAY_FAILURES.includes(response.status)) return await copyOf(path, isNavigation) ?? response;
   if (response.ok && isAsset) {
     const copy = response.clone();
     // Stored under the bare path, so added queries cannot fill the cache. A full disk only

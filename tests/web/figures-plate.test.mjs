@@ -52,11 +52,11 @@ test("columns lie on whole device pixels with a gap between them", () => {
   }
 });
 
-test("the drawn share of both edges is the hold rate", () => {
+test("the drawn share of both edges is the record of the day in the headline", () => {
   const forecast = load("stock");
   const { dashes } = layout(forecast).layout;
   for (const { drawn, open } of Object.values(dashes)) {
-    assert.ok(Math.abs(drawn / (drawn + open) - forecast.evaluation.range_held) < 1e-9);
+    assert.ok(Math.abs(drawn / (drawn + open) - forecast.evaluation.range_held_last_day) < 1e-9);
   }
 });
 

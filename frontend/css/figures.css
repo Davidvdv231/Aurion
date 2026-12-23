@@ -3,7 +3,8 @@
 /* The plate */
 .plate-stage {
   position: relative;
-  height: 450px;
+  /* 450 px, and higher when the reader has larger text. */
+  height: 28.125rem;
   /* A finger moving sideways reads the figure; moving up or down scrolls the page. */
   touch-action: pan-y;
   cursor: crosshair;
@@ -88,8 +89,9 @@
   stroke-width: 2;
 }
 
+/* Pixels of the layout, which is scaled as a whole when the reader has larger text. */
 .plate-labels text {
-  font-size: 0.875rem;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   fill: var(--ink2);
   paint-order: stroke;
@@ -105,14 +107,14 @@
 
 .plate-labels .plate-estimate, .plate-labels .plate-estimate-small {
   font-family: var(--font-estimate);
-  font-size: 2rem;
+  font-size: 32px;
   font-weight: 300;
   letter-spacing: -0.01em;
   fill: var(--ink);
 }
 
 .plate-labels .plate-estimate-small {
-  font-size: 1.25rem;
+  font-size: 20px;
 }
 
 .plate-end-pick text, .plate-end-pick .plate-strong {
@@ -179,11 +181,11 @@
 
 @media (max-width: 640px) {
   .plate-stage {
-    height: 372px;
+    height: min(23.25rem, 465px);
   }
 }
 
-/* One hundred test days */
+/* One hundred tests */
 .tally {
   width: 100%;
   height: 28px;
@@ -198,11 +200,6 @@
 
 .tally-mark[data-day="missed"] {
   fill: var(--miss);
-  transform: scaleY(0.43);
-}
-
-.tally-mark[data-day="unknown"] {
-  fill: var(--rule);
   transform: scaleY(0.43);
 }
 
@@ -252,6 +249,13 @@
 .similar-bar p {
   flex: 1 1 32ch;
   max-width: 62ch;
+}
+
+/* Touch screens have no arrow keys to speak of. */
+@media (pointer: coarse) {
+  .with-keys {
+    display: none;
+  }
 }
 
 .similar-list {
@@ -409,7 +413,6 @@
 
 .miss-value {
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .miss-axis {
@@ -618,6 +621,11 @@
   stroke-width: 2.2;
 }
 
+/* On the line of the text of the checks, past their icon. */
+.checks + .actions {
+  margin: var(--space-3) 0 0 calc(20px + var(--space-2));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tally-mark, .similar-pick {
     transition: none;
@@ -626,7 +634,7 @@
 
 /* Drawings lose their colours here, so they take the colours of the system themselves. */
 @media (forced-colors: active) {
-  .plate-stage, .tally, .mini, .similar-pick, .comparison, .drivers {
+  .plate-stage, .tally, .mini, .similar-pick, .comparison, .drivers, .key, .held-bar {
     --page: Canvas;
     --plate: Canvas;
     --ink: CanvasText;

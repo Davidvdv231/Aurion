@@ -7,8 +7,13 @@ import { EDGE, isMiss } from "./measures.js";
 export const TONES = [0.03, 0.15, 0.29, 0.44];
 /** A miss below the range: this much ink under its stripes. */
 export const PALE = 0.36;
-/** Pixels from one stripe to the next. The relief uses the same number. */
-const HATCH = 6;
+/** A miss above the range: this much ink is left in the thin lines that cut through it the other way. */
+export const CUT = 0.35;
+/**
+ * Pixels from one stripe to the next, how much of that a stripe takes, and how far it moves aside for
+ * each pixel down. The shaders of the relief hold the same numbers.
+ */
+const STRIPES = { above: { pitch: 9, share: 0.16, slope: 1 }, below: { pitch: 6, share: 0.5, slope: -1 } };
 
 /** The colours of the map and of the relief, from the inks of the theme. */
 export function mapColors(inks) {
@@ -17,6 +22,7 @@ export function mapColors(inks) {
     tones: TONES.map((share) => mix(inks.plate, inks.ink, share)),
     miss: inks.miss,
     missPale: mix(inks.plate, inks.miss, PALE),
+    missCut: mix(inks.plate, inks.miss, CUT),
     mark: inks.mark,
     light: isLight ? inks.page : inks.ink,
     shade: isLight ? inks.ink : inks.page,
@@ -58,21 +64,24 @@ export function paintMap(ctx, moves, colors, { left, top, width, depth }, ratio)
     ctx.fillStyle = paints[run.kind];
     ctx.fillRect(...box(run));
   }
-  ctx.save();
-  ctx.beginPath();
-  for (const run of runs) if (run.kind === below) ctx.rect(...box(run));
-  ctx.clip();
-  drawStripes(ctx, css(colors.miss), { left, top, width, depth });
-  ctx.restore();
+  for (const [kind, color, stripes] of [[above, colors.missCut, STRIPES.above], [below, colors.miss, STRIPES.below]]) {
+    ctx.save();
+    ctx.beginPath();
+    for (const run of runs) if (run.kind === kind) ctx.rect(...box(run));
+    ctx.clip();
+    drawStripes(ctx, css(color), { left, top, width, depth }, stripes);
+    ctx.restore();
+  }
 }
 
-function drawStripes(ctx, color, { left, top, width, depth }) {
+function drawStripes(ctx, color, { left, top, width, depth }, { pitch, share, slope }) {
+  const reach = Math.ceil(depth / pitch) * pitch;
   ctx.beginPath();
-  for (let start = 0; start < width + depth; start += HATCH) {
+  for (let start = -reach; start < width + reach; start += pitch) {
     ctx.moveTo(left + start, top);
-    ctx.lineTo(left + start - depth, top + depth);
+    ctx.lineTo(left + start + slope * depth, top + depth);
   }
-  ctx.lineWidth = HATCH / 2 / Math.SQRT2;
+  ctx.lineWidth = (pitch * share) / Math.SQRT2;
   ctx.strokeStyle = color;
   ctx.stroke();
 }

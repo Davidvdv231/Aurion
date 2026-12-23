@@ -5,7 +5,8 @@ import { announce } from "../announce.js";
 import { createChoice } from "../components/choice.js";
 import { createFigureSlot } from "../components/figure-slot.js";
 import { h, put } from "../dom.js";
-import { days, share, shortDay } from "../format.js";
+import { days, shortDay } from "../format.js";
+import { COMPARISON_TITLE, similarWords } from "../words.js";
 import { createPastTestsSection } from "./asset-tests.js";
 import { createSources } from "./asset-sources.js";
 
@@ -16,7 +17,7 @@ const NO_HISTORY = "There is no price history to draw this forecast with. Every 
 /** One block of the page: what it says on the left, what it shows on the right. */
 function part(id, title, texts, ...shown) {
   return h("section", { class: "wrap part", "aria-labelledby": id },
-    h("div", { class: "part-say" }, h("h2", { id }, title), texts),
+    h("div", { class: "part-say" }, h("h2", { id, tabindex: "-1" }, title), texts),
     h("div", { class: "part-show" }, ...shown));
 }
 
@@ -39,11 +40,8 @@ function caption(number, assetType) {
   return `Daily closes, then ${days(number, assetType)} of forecast. Each day holds the same amount of ink, so further out it spreads thinner.`;
 }
 
-function legend(held) {
-  const isTested = Number.isFinite(held);
-  const edge = isTested
-    ? `Edge of the range, inked for ${share(held)} of its length: the share of test days on which it held`
-    : "Edge of the range, thin because it has not been tested";
+function legend(isTested) {
+  const edge = isTested ? "Edge of the range" : "Edge of the range, thin because it has not been tested";
   return [
     h("li", {}, h("span", { class: "key key-line" }), "Daily closing prices"),
     h("li", {}, h("span", { class: "key key-tone" }), "The stronger the ink, the more likely a price is on that day"),
@@ -83,7 +81,7 @@ function createPlateSection({ onFailure }) {
       h("div", { class: "wrap" }, keys)),
     show(forecast) {
       says.textContent = caption(forecast.horizon_days, forecast.asset_type);
-      put(keys, legend(forecast.evaluation.range_held));
+      put(keys, legend(forecast.evaluation.range_verdict !== "untested"));
       if (forecast.history.length === 0) {
         slot?.destroy();
         slot = null;
@@ -106,9 +104,16 @@ function showChart() {
   chart.querySelector(".plate-stage")?.focus({ preventScroll: true });
 }
 
+/** To the full list of checks, for the eye and for the keyboard. */
+export function showComparison() {
+  const title = document.getElementById("comparison-title");
+  title.scrollIntoView({ block: "start" });
+  title.focus({ preventScroll: true });
+}
+
 function createSimilarSection(plate) {
   const picked = h("p", { class: "picked", hidden: true });
-  const use = h("p", {});
+  const role = h("p", {});
 
   function onPick(period) {
     plate.overlay(period);
@@ -124,13 +129,15 @@ function createSimilarSection(plate) {
 
   const figure = createRedrawn(
     () => import("../figures/similar.js"),
-    (module, container, { explanation, asset_type: assetType }) =>
-      module.createSimilar(container, { similar: explanation.similar, assetType, onPick }),
+    (module, container, forecast) => module.createSimilar(container, {
+      similar: forecast.explanation.similar, limit: similarWords(forecast).limit, assetType: forecast.asset_type, onPick,
+    }),
     "similar",
   );
   const element = part("similar-title", "Similar periods", [
-    h("p", {}, "The stretches of this asset's own past that looked most like now, and what came after them. Pick one to lay it over the chart."),
-    use,
+    h("p", {}, "The stretches of this asset's own past that looked most like now, and what came after them. Pick one to lay it over the chart.",
+      h("span", { class: "with-keys" }, " On a keyboard, the arrow keys move between them.")),
+    role,
   ], figure.place, picked);
   return {
     element,
@@ -139,7 +146,7 @@ function createSimilarSection(plate) {
       onPick(null);
       element.hidden = !similar;
       if (!similar) return;
-      use.textContent = `In tests they did no better than periods picked at random. ${forecast.engine_used === "ml" ? "You asked for them, so they set the middle of this range." : "They play no part in this range."}`;
+      role.textContent = similarWords(forecast).role;
       figure.show(forecast);
     },
     destroy: figure.destroy,
@@ -152,7 +159,7 @@ function createComparisonSection() {
     (module, container, { comparison, checks }) => module.createComparison(container, { comparison, checks }),
     "comparison",
   );
-  const element = part("comparison-title", "Which middle missed by less", [
+  const element = part("comparison-title", COMPARISON_TITLE, [
     h("p", {}, "Both were tried on the same past days of this asset. The checks decide whether similar periods may be used when you ask for them."),
     h("p", {}, "Across 48 assets, similar periods missed by 2.1% more than the last price, and pointed the right way about half of the time."),
   ], figure.place);
@@ -198,10 +205,7 @@ export function createDetails() {
     part("drivers-title", "What sets the width", [
       h("p", {}, "How much the price has moved lately, how much it usually moves, and for shares whether it has just fallen. Nothing else."),
     ], drivers.place),
-    part("tests-title", "Every past test", [
-      h("p", {}, "The same range was drawn from every past day with enough history before it, and compared with what happened next."),
-      h("p", {}, "Misses come together: one wild stretch breaks many ranges at once. The hold rate alone does not show that."),
-    ], pastTests.place),
+    part("tests-title", "Every past test", pastTests.says, pastTests.place),
     similar.element,
     comparison.element,
     sources.element,
@@ -222,5 +226,5 @@ export function createPlateGhost(route) {
       h("figcaption", {}, caption(route.days, route.assetType)),
       h("div", { class: "spans-ghost" })),
     h("div", { class: "plate-place" }),
-    h("div", { class: "wrap" }, h("ul", { class: "legend" }, legend(null))));
+    h("div", { class: "wrap" }, h("ul", { class: "legend" }, legend(true))));
 }

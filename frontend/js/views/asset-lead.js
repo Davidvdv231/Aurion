@@ -8,7 +8,7 @@ import { ghost, h, put } from "../dom.js";
 import { currencyName, sentence } from "../format.js";
 import { showMessage } from "../messages.js";
 import { CURRENCIES, DAYS_AHEAD, NATIVE } from "../router.js";
-import { distance, midpointWords, record, statement } from "../words.js";
+import { midpointWords, odds, record, statement } from "../words.js";
 
 const COPIED_FOR = 2500;
 const NO_COPY = "The link could not be copied. Copy it from the address bar.";
@@ -32,33 +32,32 @@ export function createStatement() {
     show(forecast) {
       delete element.dataset.state;
       const { low, high, date } = statement(forecast);
-      const { range_low_pct: lower, range_high_pct: upper } = forecast.summary;
       // Prices and the date never break in the middle.
       put(headline,
         h("span", { class: "line" }, h("span", { class: "keep" }, `Between ${low}`), " ", h("span", { class: "keep" }, `and ${high}`)), " ",
         h("span", { class: "line keep" }, `on ${date}`));
-      put(note, `${distance(lower, upper)} the last close.`);
+      put(note, odds(forecast));
     },
   };
 }
 
-/** How often the range held, in words and as a tally. */
+/** How often the price ended inside such a range, in words and as a tally. */
 export function createRecord() {
-  const title = h("h2", { class: "record-title", "data-testid": "verdict" });
-  const held = h("p", { class: "record-held", "data-testid": "held" });
-  const detail = h("p", { class: "sub" });
+  const title = h("h2", { class: "record-title" });
+  const detail = h("p", { class: "record-detail" });
+  const basis = h("p", { class: "sub" });
   const place = h("div", { class: "record-tally" });
-  const element = h("div", { class: "record" }, title, place, held, detail);
+  const element = h("div", { class: "record", "data-testid": "record" }, title, place, detail, basis);
   let tally = null;
 
-  function drawTally(evaluation) {
+  function drawTally(count) {
     if (tally) {
-      tally.use((figure) => figure.update(evaluation));
+      tally.use((figure) => figure.update(count));
       return;
     }
     tally = createFigureSlot({
       load: () => import("../figures/tally.js"),
-      create: (module, container) => module.createTally(container, evaluation),
+      create: (module, container) => module.createTally(container, count),
       className: "tally-place",
       failure: "",
     });
@@ -70,19 +69,17 @@ export function createRecord() {
     wait() {
       element.dataset.state = "waiting";
       put(title, ghost("22ch"));
-      put(held, ghost("28ch"));
-      put(detail, ghost("100%"), ghost("70%"));
+      put(detail, ghost("100%"), ghost("100%"), ghost("40%"));
+      put(basis, ghost("80%"));
     },
     show(evaluation) {
       delete element.dataset.state;
       const words = record(evaluation);
       title.textContent = words.title;
       detail.textContent = words.detail;
-      held.hidden = words.held === null;
+      basis.textContent = words.basis ?? "";
       place.hidden = words.held === null;
-      if (words.held === null) return;
-      put(held, "It held on ", h("b", {}, `${words.held} of 100`), ` test days. It is built to hold on ${words.target}.`);
-      drawTally(evaluation);
+      if (words.held !== null) drawTally(words);
     },
     destroy: () => tally?.destroy(),
   };

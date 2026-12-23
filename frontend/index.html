@@ -61,8 +61,10 @@
           <label class="visually-hidden" for="search-input">Search a stock, fund or coin</label>
           <svg class="search-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m12.7 12.7 4.8 4.8" /></svg>
           <input id="search-input" type="text" inputmode="search" enterkeyhint="go" maxlength="30" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Search a stock, fund or coin" role="combobox" aria-expanded="false" aria-controls="search-list" aria-autocomplete="list" aria-describedby="search-hint" />
-          <ul id="search-list" role="listbox" aria-label="Matches" hidden></ul>
-          <p id="search-hint" class="search-hint" hidden></p>
+          <div class="search-panel">
+            <p id="search-hint" class="search-hint" hidden></p>
+            <ul id="search-list" role="listbox" aria-label="Matches" hidden></ul>
+          </div>
         </form>
 
         <nav class="top-nav" aria-label="Main">

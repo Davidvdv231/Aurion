@@ -160,6 +160,7 @@ export function createRelief(canvas, onLost) {
     gl.uniform3fv(uniforms.u_tones, colors.tones);
     gl.uniform3fv(uniforms.u_miss, colors.miss);
     gl.uniform3fv(uniforms.u_missPale, colors.missPale);
+    gl.uniform3fv(uniforms.u_missCut, colors.missCut);
     gl.uniform3fv(uniforms.u_mark, colors.mark);
     gl.uniform3fv(uniforms.u_light, colors.light);
     gl.uniform3fv(uniforms.u_shade, colors.shade);

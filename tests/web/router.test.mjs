@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { assetLink, canonicalSymbol, formatRoute, isSameAsset, isSymbol, parseRoute } from "../../frontend/js/router.js";
+import { assetLink, canonicalSymbol, formatRoute, isSameAsset, isSymbol, parseRoute, shownSymbol } from "../../frontend/js/router.js";
 
 const DEFAULTS = { days: 30, midpoint: "last", currency: "NATIVE" };
 
@@ -55,4 +55,9 @@ test("other settings do not make it another asset", () => {
   assert.ok(isSameAsset(parseRoute("#/stock/AAPL"), parseRoute("#/stock/AAPL?days=7")));
   assert.ok(!isSameAsset(parseRoute("#/stock/AAPL"), parseRoute("#/crypto/AAPL")));
   assert.ok(!isSameAsset(null, parseRoute("#/stock/AAPL")));
+});
+
+test("the number that Yahoo adds to some coins is not shown, and nothing else is left out", () => {
+  assert.equal(shownSymbol("HYPE32196-USD"), "HYPE-USD");
+  for (const symbol of ["BTC-USD", "C98-USD", "1INCH-USD", "0700.HK", "^GSPC", "AAPL"]) assert.equal(shownSymbol(symbol), symbol);
 });

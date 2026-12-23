@@ -4,7 +4,7 @@
 import { createChecks } from "../components/checks.js";
 import { h, put, s } from "../dom.js";
 import { count, percent } from "../format.js";
-import { checkList } from "../words.js";
+import { checkList, directionWords } from "../words.js";
 
 const NAMES = { last_price: "Last price", similar_periods: "Similar periods" };
 const COIN = 0.5;
@@ -52,7 +52,7 @@ function missFigure(comparison) {
       h("span", { style: left(largest > 0 ? (mark / largest) * LONGEST : 0) }, mark === 0 ? "0" : `${mark}%`))));
 }
 
-function directionFigure(comparison) {
+function directionFigure(comparison, checks) {
   const similar = comparison.find(({ method }) => method === "similar_periods");
   const rate = similar?.directional_accuracy;
   const isKnown = Number.isFinite(rate);
@@ -63,10 +63,7 @@ function directionFigure(comparison) {
       s("rect", { class: "direction-right", x: 0, y: 0, width: rate * 100, height: 12 }),
       s("rect", { class: "direction-gap", x: COIN * 100 - 0.7, y: 0, width: 1.4, height: 12 }),
       s("rect", { class: "direction-coin", x: COIN * 100 - 0.2, y: 0, width: 0.4, height: 12 })),
-    h("p", {}, isKnown
-      ? ["Similar periods called up or down correctly on ", h("b", {}, percent(rate * 100, 0)), " of test days. A coin would manage about 50%. "]
-      : "The direction of similar periods was not tested on this asset. ",
-    "The last price makes no such call."));
+    h("p", {}, directionWords({ comparison, checks })));
 }
 
 function checksFigure(known) {
@@ -77,7 +74,7 @@ function checksFigure(known) {
 export function createComparison(container, { comparison, checks = [] }) {
   const scores = comparison.filter(({ method, mape }) => NAMES[method] && Number.isFinite(mape));
   put(container, scores.length
-    ? [missFigure(scores), directionFigure(scores), checksFigure(checkList({ checks, comparison }))]
+    ? [missFigure(scores), directionFigure(scores, checks), checksFigure(checkList({ checks, comparison }))]
     : h("p", { class: "sub" }, "There is too little price history to compare the two on past days."));
   return { destroy: () => put(container) };
 }

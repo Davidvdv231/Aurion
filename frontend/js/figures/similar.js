@@ -77,24 +77,25 @@ function glide(items, rearrange) {
   });
 }
 
-/** What followed in words, and the choice of an order when there is something to order. */
-function createBar(similar, onOrder) {
+/** What it is worth and what followed in words, and the choice of an order when there is something to order. */
+function createBar(similar, limit, onOrder) {
   const choice = createChoice({ legend: "Order", options: ORDERS, value: "close", small: true, onChange: onOrder });
   return h("div", { class: "similar-bar" },
-    similar.narrative ? h("p", {}, similar.narrative) : null,
+    h("p", {}, [limit, similar.narrative].filter(Boolean).join(" ")),
     similar.periods.length > 1 && choice.element);
 }
 
 /**
- * `similar` is explanation.similar of a forecast. `onPick` gets the picked period, or null.
+ * `similar` is explanation.similar of a forecast, `limit` says what similar periods are worth and
+ * comes before what followed them. `onPick` gets the picked period, or null.
  * Returns { select(index | null), destroy() }; an index counts periods in the order of the API.
  */
-export function createSimilar(container, { similar, assetType, onPick = null }) {
+export function createSimilar(container, { similar, limit, assetType, onPick = null }) {
   const { periods } = similar;
   const scale = sharedScale(periods);
   const buttons = periods.map((period) => createPeriod(period, scale, assetType));
   const items = buttons.map((button) => h("li", {}, button));
-  const list = h("ul", { class: "similar-list", "aria-label": "Similar periods and what followed" });
+  const list = h("ul", { class: "similar-list" });
   let order = [];
   let picked = null;
 
@@ -134,6 +135,8 @@ export function createSimilar(container, { similar, assetType, onPick = null }) 
   list.addEventListener("click", onClick);
   list.addEventListener("keydown", onKey);
   arrange("close");
-  put(container, createBar(similar, (name) => glide(items, () => arrange(name))), list);
+  // One stop for the Tab key and arrow keys between the buttons: that is a toolbar.
+  const toolbar = h("div", { role: "toolbar", "aria-label": "Similar periods and what followed" }, list);
+  put(container, createBar(similar, limit, (name) => glide(items, () => arrange(name))), toolbar);
   return { select, destroy: () => put(container) };
 }

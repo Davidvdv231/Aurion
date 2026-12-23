@@ -1,11 +1,14 @@
 // Installs the service worker, and asks before a new version replaces the open page: a reader in
 // the middle of a forecast decides when to reload.
 
+import { announce } from "./announce.js";
+
 /** Show the banner for a version that is waiting. `onAccept` runs when the reader reloads. */
 function offer(worker, onAccept) {
   const banner = document.getElementById("update");
   const button = document.getElementById("update-reload");
   banner.hidden = false;
+  announce("A new version of Aurion is ready. The Reload button is at the end of the page.");
   button.addEventListener("click", () => {
     button.disabled = true;
     onAccept();

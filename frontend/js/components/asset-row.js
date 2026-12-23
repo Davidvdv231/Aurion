@@ -3,7 +3,7 @@
 import { ghost, h, s } from "../dom.js";
 import { day, price, shortDay } from "../format.js";
 import { describeFailure } from "../failures.js";
-import { assetLink } from "../router.js";
+import { assetLink, shownSymbol } from "../router.js";
 import { assetName, conditionWords, distance, rangeEnds, shortRecord } from "../words.js";
 import { createFigureSlot } from "./figure-slot.js";
 import { createWatchButton } from "./watch-button.js";
@@ -32,14 +32,15 @@ function rangeCell({ range, currency }) {
   const [low, high] = rangeEnds(range.lower, range.upper, currency);
   return h("div", { class: "cell-range" },
     h("p", { class: "row-range" }, spoken("Range"), h("span", { class: "keep" }, `${low} to ${high}`)),
-    h("p", { class: "sub" }, `on ${day(range.until, range.until)}, ${distance(range.lower_pct, range.upper_pct)}`));
+    h("p", { class: "sub" }, h("span", { class: "keep" }, `on ${day(range.until, range.until)},`), " ",
+      h("span", { class: "keep" }, distance(range.lower_pct, range.upper_pct))));
 }
 
 function recordCell({ range, conditions }) {
   const { held, verdict } = shortRecord(range);
   return h("div", { class: "cell-record" },
     h("p", {}, held ?? verdict),
-    held && heldBar(range.held),
+    held && heldBar(range.held_last_day),
     h("p", { class: "sub" }, [held && verdict, conditionWords(conditions)].filter(Boolean).join(". ")));
 }
 
@@ -54,7 +55,7 @@ export function createAssetRow(asset, quote, { onWatch }) {
   });
   const watch = createWatchButton({ ...asset, name }, { onChange: onWatch });
   const element = h("li", { class: "row", "data-symbol": quote.symbol },
-    nameCell(asset, name, [quote.symbol, quote.exchange].filter(Boolean).join(", ")),
+    nameCell(asset, name, [shownSymbol(quote.symbol), quote.exchange].filter(Boolean).join(", ")),
     h("div", { class: "cell-close" },
       h("p", { class: "measured" }, spoken("Last close"), price(quote.last_close, quote.currency)),
       h("p", { class: "sub" }, quote.stale ? h("b", {}, `Old: ${shortDay(quote.as_of)}`) : shortDay(quote.as_of))),
@@ -72,7 +73,7 @@ export function createFailedRow(asset, failure, { onWatch, onRetry }) {
   return {
     watch,
     element: h("li", { class: "row row-failed", "data-symbol": asset.symbol },
-      nameCell(asset, asset.name ?? asset.symbol, asset.name && asset.name !== asset.symbol && asset.symbol),
+      nameCell(asset, asset.name ?? shownSymbol(asset.symbol), asset.name && asset.name !== asset.symbol && shownSymbol(asset.symbol)),
       h("p", { class: "cell-failure" }, title),
       failure.retryable && h("button", { class: "button", type: "button", onclick: onRetry }, "Try again"),
       watch.element),

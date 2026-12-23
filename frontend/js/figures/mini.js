@@ -1,13 +1,15 @@
 // One row of the market list: the last closes, then the range as columns of equal ink.
 //
-// Every mini has the same scale: its height always shows the same percentage. So a wild asset looks
-// wild next to a calm one, and what does not fit runs off the plate.
+// Minis share one scale, so a wild asset looks wild next to a calm one. Only a mini whose line or
+// range does not fit in it steps back until everything does.
 
 import { put, s } from "../dom.js";
 import { FITTED_SHAPE, halfWidth } from "./density.js";
 
-/** What the height of a mini shows, as log(price / price): 45% up and 45% down from its middle. */
+/** What the height of a mini shows at least, as log(price / price): 0.45 up and down from its middle. */
 export const SHOWN = 0.9;
+/** Kept free above and below, in pixels, so that half of the line is not cut off there. */
+const MARGIN = 2;
 /** Ink of one column, in pixels of height at full black. The same for every day of every asset. */
 const INK = 14;
 /** The tones that are printed, one path each. Steps in pale ink are the easiest to see, so there they are smallest. */
@@ -47,11 +49,11 @@ function reachOf(wanted) {
   return ((near + part) / SAMPLES) * FITTED_SHAPE.outer;
 }
 
-/** Where the middle of the frame lies: the range comes first, then as much of the past as fits. */
-function middleOfFrame(moves, center, half) {
-  const room = Math.max(0, SHOWN / 2 - half * CLEAR);
-  const wanted = moves.length ? (Math.max(...moves, center + half) + Math.min(...moves, center - half)) / 2 : center;
-  return Math.min(center + room, Math.max(center - room, wanted));
+/** The middle of the frame and how much of the price it shows, with the past and the range in it. */
+function frameOf(moves, center, half, height) {
+  const top = Math.max(...moves, center + half * CLEAR);
+  const bottom = Math.min(...moves, center - half * CLEAR);
+  return { middle: (top + bottom) / 2, shown: Math.max(SHOWN, ((top - bottom) * height) / (height - 2 * MARGIN)) };
 }
 
 /** The paths of one mini. Pure: a quote and a size in, path data out. */
@@ -61,8 +63,8 @@ export function layoutMini(quote, width, height, dpr = 1) {
   const moves = quote.spark.map((close) => Math.log(close / last));
   const half = halfWidth(lower, upper);
   const center = Math.log(Math.sqrt(lower * upper) / last);
-  const middle = middleOfFrame(moves, center, half);
-  const perLog = height / SHOWN;
+  const { middle, shown } = frameOf(moves, center, half, height);
+  const perLog = height / shown;
   const y = (move) => height / 2 - (move - middle) * perLog;
 
   const step = Math.max(1, Math.floor((((width - 2 * PADDING) * FORECAST_SHARE) / count) * dpr)) / dpr;

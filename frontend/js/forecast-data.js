@@ -3,10 +3,17 @@
 import { fetchForecast } from "./api.js";
 import { askEarly, askOnce } from "./early.js";
 import { forecastKey, rememberAsset, saveForecast } from "./library.js";
+import { NATIVE } from "./router.js";
 import { assetName } from "./words.js";
 
 const MAX_AGE = 5 * 60_000;
 const memory = new Map();
+
+/** The question as the answer settles it: "INGA" is "INGA.AS", and dollars are "as traded" for a dollar asset. */
+export function answeredRoute(asked, forecast) {
+  const currency = asked.currency === forecast.native_currency ? NATIVE : asked.currency;
+  return { ...asked, symbol: forecast.symbol, currency };
+}
 
 /** A forecast from the last few minutes, or null. */
 export function recentForecast(route) {
@@ -22,8 +29,7 @@ export function expectForecast(route) {
 /** Ask for a forecast and keep it for Back and for when there is no connection. */
 export async function loadForecast(route, signal) {
   const forecast = await askOnce(forecastKey(route), (own) => fetchForecast(route, own), signal);
-  // "INGA" is answered as "INGA.AS". From here on the asset goes by its full symbol.
-  const resolved = { ...route, symbol: forecast.symbol };
+  const resolved = answeredRoute(route, forecast);
   memory.set(forecastKey(resolved), { forecast, at: Date.now() });
   rememberAsset({ assetType: route.assetType, symbol: forecast.symbol, name: assetName(forecast) });
   saveForecast(resolved, forecast);

@@ -23,6 +23,9 @@ async function askForData(route) {
   if (route.view === "asset") (await import("./forecast-data.js")).expectForecast(route);
 }
 
+/** Too small for the opening, as in a window at 400% zoom. The same as in opening.js and opening.css. */
+const NO_ROOM_FOR_OPENING = "(max-width: 480px) and (max-height: 350px)";
+
 const root = document.getElementById("main");
 /** Part of the page itself, so that it is there before any script has run. */
 const marketTitle = document.getElementById("market-title");
@@ -30,6 +33,8 @@ const positions = new Map();
 let view = null;
 let entry = null;
 let asked = 0;
+/** The search field gave up its focus for the address that is about to come. */
+let isFromSearch = false;
 
 /** Every history entry gets a number of its own, so Back can find its scroll position. */
 function enter() {
@@ -80,6 +85,7 @@ async function open(route) {
 }
 
 const focusTitle = () => root.querySelector("h1")?.focus({ preventScroll: true });
+const goToTitle = () => root.querySelector("h1")?.focus();
 
 /** Back returns to where the reader was. If the rows are still loading, once they are there. */
 async function restoreScroll(target) {
@@ -94,10 +100,13 @@ async function restoreScroll(target) {
 async function navigate() {
   const route = parseRoute(window.location.hash);
   const isReturn = enter();
+  const wantsTitle = isFromSearch;
+  isFromSearch = false;
   if (view?.accepts(route)) {
     // Whatever other view was on its way is no longer wanted.
     asked += 1;
     view.update(route);
+    if (wantsTitle) goToTitle();
     return;
   }
   if (!await open(route)) return;
@@ -142,10 +151,11 @@ async function start() {
   startSearch(document.getElementById("search"), ({ assetType, symbol }) => {
     const address = assetLink(assetType, symbol);
     // Already here: no navigation follows, so focus would be left nowhere.
-    if (address === window.location.hash) root.querySelector("h1").focus();
-    else window.location.hash = address;
+    if (address === window.location.hash) return goToTitle();
+    isFromSearch = true;
+    window.location.hash = address;
   });
-  playOnFirstVisit(route, focusTitle);
+  if (!window.matchMedia(NO_ROOM_FOR_OPENING).matches) playOnFirstVisit(route, focusTitle);
   window.addEventListener("scroll", () => positions.set(entry, window.scrollY), { passive: true });
   window.addEventListener("hashchange", navigate);
   startUpdates();

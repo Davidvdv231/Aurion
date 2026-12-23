@@ -9,7 +9,8 @@ function row(name, tests, shares, held) {
   return h(
     "tr",
     {},
-    h("th", { scope: "row" }, name),
+    // Takes the place of the column with the number of tests where that does not fit.
+    h("th", { scope: "row" }, name, h("span", { class: "past-tests-count" }, `${count(tests)} ${tests === 1 ? "test" : "tests"}`)),
     h("td", {}, count(tests)),
     ...shares.map((value) => h("td", {}, heldText(value))),
     h("td", {}, heldText(held)),
