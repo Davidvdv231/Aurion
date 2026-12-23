@@ -60,7 +60,7 @@ Shared links go to the web app, so that they also open for someone without this 
 - No price is ever made up. The app shows a saved answer with the date it was made, or says what failed and offers to try again.
 - The last 12 forecasts are saved for exactly the settings they were made with. The one that was opened longest ago makes room first. They show at once and are refreshed behind.
 - The last 60 market rows are saved too, for Markets and the watchlist. A long watchlist asks for prices one dozen at a time, for the rows that have been in view, the ones on the screen first.
-- When the connection comes back, what failed is asked for again.
+- When the connection comes back, what failed is asked for again. In a long watchlist scrolling on does the same, except while the server asks to wait.
 - The watchlist holds 100 assets and is kept on the phone. Aurion has no accounts, so it does not follow to another device by itself; a backup of the phone can hold a copy. Lists from earlier versions stay readable. If the list cannot be read, the app says so and does not write over it.
 - About has a button that deletes the saved forecasts and rows. It leaves the watchlist alone.
 
