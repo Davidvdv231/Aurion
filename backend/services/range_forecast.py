@@ -78,6 +78,11 @@ class RangeBacktest:
     def windows(self) -> int:
         return len(self.origins)
 
+    @property
+    def held_by_day(self) -> FloatArray:
+        """The share of the 80% ranges that held one day ahead, two days ahead, and so on."""
+        return np.asarray((np.abs(self.moves) <= 1).mean(axis=0), dtype=np.float64)
+
 
 @dataclass(frozen=True, slots=True)
 class _VolatilityPath:

@@ -80,6 +80,7 @@ def _build_range(series: MarketSeries, asset_type: AssetType, horizon: int) -> Q
         lower_pct=round((float(lower[-1]) / prices[-1] - 1.0) * 100, 2),
         upper_pct=round((float(upper[-1]) / prices[-1] - 1.0) * 100, 2),
         held=round(past.held[80], 4) if past else None,
+        held_last_day=round(float(past.held_by_day[-1]), 4) if past else None,
         independent_windows=past.independent_windows if past else 0,
         verdict=judge_range(past.held[80], past.independent_windows) if past else "untested",
     )
@@ -188,7 +189,7 @@ def _build_range_history(
         horizon_days=horizon,
         independent_windows=past.independent_windows,
         held=round(past.held[80], 4),
-        held_by_day=[round(float(share), 4) for share in (np.abs(past.moves) <= 1).mean(axis=0)],
+        held_by_day=[round(float(share), 4) for share in past.held_by_day],
         origins=[series.close.index[row].date().isoformat() for row in past.origins],
         moves=_whole_percent(past.moves).tolist(),
     )

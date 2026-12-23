@@ -125,6 +125,7 @@ def test_quote_range_matches_the_full_forecast(client, monkeypatch) -> None:
     assert shown["range"]["upper"] == full["summary"]["range_high"]
     assert shown["range"]["until"] == full["forecast"][-1]["date"]
     assert shown["range"]["held"] == full["evaluation"]["range_held"]
+    assert shown["range"]["held_last_day"] == full["evaluation"]["range_held_last_day"]
     assert shown["range"]["verdict"] == full["evaluation"]["range_verdict"]
     assert shown["conditions"] == full["conditions"]
     assert shown["spark"] == [point["close"] for point in full["history"][-60:]]
@@ -189,6 +190,8 @@ def test_range_history_adds_up_to_the_published_record(client, monkeypatch) -> N
     held = sum(abs(move) <= 100 for move in moves) / len(moves)
     assert held == pytest.approx(evaluation["range_held"], abs=1e-4)
     assert body["held"] == evaluation["range_held"]
+    # The headline names one date, so the record beside it counts that day alone.
+    assert body["held_by_day"][-1] == evaluation["range_held_last_day"]
     assert body["origins"] == sorted(body["origins"])
 
 

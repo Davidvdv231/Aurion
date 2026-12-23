@@ -82,6 +82,7 @@ def evaluate(
         beats_no_change=None if follows_last_price else served.mape < last_price.mape,
         range_level=RANGE_TARGET,
         range_held=round(served.held[80], 4),
+        range_held_last_day=round(float(served.held_by_day[-1]), 4),
         range_held_50=round(served.held[50], 4),
         range_held_95=round(served.held[95], 4),
         range_verdict=judge_range(served.held[80], served.independent_windows),

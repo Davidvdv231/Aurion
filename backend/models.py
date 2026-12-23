@@ -85,6 +85,9 @@ class PredictionEvaluation(ApiModel):
     range_level: float = Field(default=0.8, gt=0, lt=1)
     # The share of past forecast days that ended inside each range.
     range_held: float | None = Field(default=None, ge=0, le=1)
+    # The same share counted on the last day only: the day `summary.range_low` and `range_high` are
+    # about. Fewer independent observations, so the verdict rests on `range_held`.
+    range_held_last_day: float | None = Field(default=None, ge=0, le=1)
     range_held_50: float | None = Field(default=None, ge=0, le=1)
     range_held_95: float | None = Field(default=None, ge=0, le=1)
     range_verdict: RangeVerdict = "untested"
@@ -251,7 +254,9 @@ class QuoteRange(ApiModel):
     upper: float
     lower_pct: float
     upper_pct: float
+    # Over all days up to `until`, and on `until` alone.
     held: float | None = Field(default=None, ge=0, le=1)
+    held_last_day: float | None = Field(default=None, ge=0, le=1)
     independent_windows: int | None = Field(default=None, ge=0)
     verdict: RangeVerdict = "untested"
 

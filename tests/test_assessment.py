@@ -104,6 +104,7 @@ def test_untested_forecast_says_so() -> None:
     assert result.range_verdict == "untested"
     assert result.validation_windows == 0
     assert result.range_held is None
+    assert result.range_held_last_day is None
 
 
 def test_comparison_marks_exactly_one_midpoint_as_served() -> None:
