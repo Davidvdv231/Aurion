@@ -101,14 +101,15 @@ def _stock_spellings(symbol: str) -> list[str]:
 
 def _crypto_spellings(symbol: str) -> list[str]:
     if "-" in symbol:
-        return [symbol]
-    spellings = [
-        f"{symbol[: -len(quote)]}-USD"
+        return [CRYPTO_EXACT_ALIASES.get(symbol, symbol)]
+    codes = [
+        symbol[: -len(quote)]
         for quote in ("USDT", "USD")
         if symbol.endswith(quote) and len(symbol) > len(quote)
     ]
-    # A bare coin code is a stock ticker at Yahoo, so only the dollar pair is tried.
-    return [*spellings, f"{symbol}-USD"]
+    # A bare coin code is a stock ticker at Yahoo, so only the dollar pair is tried. Where the table
+    # knows the coin, its plain pair is left out: at Yahoo that is another coin, or none.
+    return [CRYPTO_EXACT_ALIASES.get(code, f"{code}-USD") for code in (*codes, symbol)]
 
 
 def infer_currency(symbol: str, asset_type: AssetType) -> str | None:

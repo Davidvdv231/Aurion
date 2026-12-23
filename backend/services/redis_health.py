@@ -3,7 +3,8 @@
 A Redis that is down or slow costs every caller the full timeout. After a failed connection, or a
 second timeout in a row, the link answers at once with `RedisPaused` for a few seconds. Then it lets
 a single call find out whether Redis is back. Callers treat both as "no Redis right now". One late
-reply does not start the pause: for rate limits in production a pause means refusing everybody.
+moment does not start the pause, however many calls were open: for rate limits in production a pause
+means refusing everybody.
 """
 
 from __future__ import annotations
@@ -89,6 +90,7 @@ class RedisLink:
         self._lock = Lock()
         self._try_again_at: float | None = None
         self._timeouts_in_a_row = 0
+        self._last_timeout_at = 0.0
 
     @property
     def available(self) -> bool:
@@ -98,10 +100,11 @@ class RedisLink:
     def call(self, command: Callable[[Redis], T]) -> T:
         """Run one command. Raises RedisError when Redis fails or is being left alone."""
         self._wait_for_turn()
+        started = time.monotonic()
         try:
             answer = command(self._client)
         except (RedisConnectionError, RedisTimeoutError) as exc:
-            self._count_failure(timed_out=isinstance(exc, RedisTimeoutError))
+            self._count_failure(started, timed_out=isinstance(exc, RedisTimeoutError))
             self._report(exc)
             raise
         except RedisError as exc:
@@ -140,9 +143,13 @@ class RedisLink:
             # This caller finds out; the others keep going without Redis until it knows.
             self._try_again_at = now + PAUSE_SECONDS
 
-    def _count_failure(self, *, timed_out: bool) -> None:
+    def _count_failure(self, started: float, *, timed_out: bool) -> None:
         with self._lock:
             if timed_out:
+                if started < self._last_timeout_at:
+                    # Open at the same time as a call that was already counted: the same trouble.
+                    return
+                self._last_timeout_at = time.monotonic()
                 self._timeouts_in_a_row += 1
                 if self._timeouts_in_a_row < TIMEOUTS_BEFORE_PAUSE:
                     return

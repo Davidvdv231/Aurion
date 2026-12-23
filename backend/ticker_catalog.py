@@ -625,6 +625,27 @@ def get_ticker_metadata(symbol: str, asset_type: AssetType = "stock") -> TickerR
     return None
 
 
+def _match_score(row: TickerRow, term: str) -> int | None:
+    """How well a row fits what was typed, or None when it does not."""
+    symbol = row["symbol"].upper()
+    clean_symbol = _clean_for_match(symbol)
+    clean_term = _clean_for_match(term)
+
+    if symbol.startswith(term):
+        bonus = 1000
+    elif clean_symbol.startswith(clean_term):
+        bonus = 950
+    elif term in symbol:
+        bonus = 700
+    elif clean_term in clean_symbol:
+        bonus = 650
+    elif term in row["name"].upper():
+        bonus = 350
+    else:
+        return None
+    return row["popularity"] + bonus - max(0, len(symbol) - len(term)) * 3
+
+
 def search_tickers(query: str, limit: int = 20, asset_type: AssetType = "stock") -> list[TickerRow]:
     normalized = _normalize(query)
     catalog = _catalog_for(asset_type)
@@ -632,32 +653,15 @@ def search_tickers(query: str, limit: int = 20, asset_type: AssetType = "stock")
     if not normalized:
         return top_catalog_tickers(limit=limit, asset_type=asset_type)
 
-    normalized = _aliases_for(asset_type).get(normalized, normalized)
-    clean_query = _clean_for_match(normalized)
+    # An alias adds to what was typed and does not replace it: LIT is a coin of its own, and also
+    # the start of Litecoin.
+    alias = _aliases_for(asset_type).get(normalized)
+    terms = [normalized] if alias is None else [alias, normalized]
     ranked: list[tuple[int, TickerRow]] = []
-
     for row in catalog:
-        symbol = row["symbol"].upper()
-        clean_symbol = _clean_for_match(symbol)
-        name = row["name"].upper()
-
-        score = row["popularity"]
-
-        if symbol.startswith(normalized):
-            score += 1000
-        elif clean_symbol.startswith(clean_query):
-            score += 950
-        elif normalized in symbol:
-            score += 700
-        elif clean_query in clean_symbol:
-            score += 650
-        elif normalized in name:
-            score += 350
-        else:
-            continue
-
-        score -= max(0, len(symbol) - len(normalized)) * 3
-        ranked.append((score, row))
+        scores = [score for term in terms if (score := _match_score(row, term)) is not None]
+        if scores:
+            ranked.append((max(scores), row))
 
     ranked.sort(key=lambda item: (-item[0], -item[1]["popularity"], item[1]["symbol"]))
     return [_to_payload(row, score) for score, row in ranked[:limit]]

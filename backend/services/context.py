@@ -109,7 +109,9 @@ async def load_history(
 ) -> MarketSeries:
     """Prices from the cache or the provider. Requests for one asset share a single download.
 
-    `long` is for work that asks for many assets at once. It leaves threads free for forecasts.
+    `long` is for work that asks for many assets at once. It leaves threads free for forecasts. It
+    joins a forecast's download, but a forecast does not join one of these: that could still be
+    waiting in the queue. The two then cost two downloads.
     """
     key: tuple[str, ...] = ("history", history_identity(symbol, asset_type))
     if long and not context.single_flight.is_running(key):

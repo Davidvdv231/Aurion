@@ -104,6 +104,28 @@ def test_one_slow_reply_now_and_then_does_not_pause_redis(redis, clock) -> None:
     assert link.available is True
 
 
+def test_calls_that_were_late_together_count_as_one_late_reply(redis, clock) -> None:
+    # Regression: one hiccup with several calls open made production refuse everybody again.
+    link = RedisLink("redis://unit-test", "rate_limit", timeout_seconds=0.5)
+
+    def late(client: Any) -> None:
+        clock[0] += 0.5
+        raise RedisTimeoutError("slow")
+
+    def late_while_another_is_open(client: Any) -> None:
+        with pytest.raises(RedisTimeoutError):
+            link.call(late)
+        raise RedisTimeoutError("slow")
+
+    with pytest.raises(RedisTimeoutError):
+        link.call(late_while_another_is_open)
+    assert link.available is True
+
+    with pytest.raises(RedisTimeoutError):
+        link.call(late)
+    assert link.available is False
+
+
 def test_redis_that_is_still_slow_after_the_pause_is_left_alone_again(redis, clock) -> None:
     link = RedisLink("redis://unit-test", "cache", timeout_seconds=0.5)
     redis.trouble = RedisConnectionError("refused")

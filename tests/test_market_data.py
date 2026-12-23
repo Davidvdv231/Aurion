@@ -699,11 +699,28 @@ def test_coins_tied_to_a_currency_are_found_but_not_suggested() -> None:
     assert not suggested & {"USDT-USD", "USDC-USD", "DAI-USD"}
 
 
-@pytest.mark.parametrize("typed", ["UNI", "UNI-USD", "UNI7083-USD"])
+@pytest.mark.parametrize("typed", ["UNI", "UNI-USD", "UNIUSD", "UNIUSDT", "UNI7083-USD"])
 def test_a_coin_is_found_by_its_own_code(typed: str) -> None:
-    # Regression: Yahoo has no UNI-USD, so choosing Uniswap ended in "not found".
+    # Regression: Yahoo has no UNI-USD, so choosing Uniswap ended in "not found". For other coins
+    # the plain code is another coin, which must never answer in its place.
     assert candidate_symbols(typed, "crypto")[0] == "UNI7083-USD"
-    assert search_tickers(typed, asset_type="crypto")[0]["name"] == "Uniswap"
+    assert "UNI-USD" not in candidate_symbols(typed, "crypto")
+
+
+@pytest.mark.parametrize(("name", "symbol"), [("LITECOIN", "LTC-USD"), ("POLKADOT", "DOT-USD")])
+def test_a_coin_stays_in_the_list_while_its_name_is_typed(name: str, symbol: str) -> None:
+    # Regression: LIT and POL are codes of other coins, and typing them emptied the list.
+    for length in range(2, len(name) + 1):
+        found = [row["symbol"] for row in search_tickers(name[:length], asset_type="crypto")]
+        assert symbol in found, name[:length]
+
+
+@pytest.mark.parametrize(
+    ("typed", "name"),
+    [("UNI", "Uniswap"), ("UNI-USD", "Uniswap"), ("UNI7083-USD", "Uniswap"), ("XBT", "Bitcoin")],
+)
+def test_the_code_of_a_coin_puts_it_first(typed: str, name: str) -> None:
+    assert search_tickers(typed, asset_type="crypto")[0]["name"] == name
 
 
 def test_top_assets_refetch_when_the_cache_holds_too_few(monkeypatch: pytest.MonkeyPatch) -> None:
