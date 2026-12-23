@@ -1,7 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { FlatList, View, type ListViewToken } from "react-native";
 
-import { MAX_QUOTES } from "@/api/client";
 import { AssetRow } from "@/components/AssetRow";
 import { Copy, Heading } from "@/components/Copy";
 import { FailureNote } from "@/components/FailureNote";
@@ -13,6 +12,7 @@ import { useOpenForecast } from "@/hooks/useOpenForecast";
 import { usePull } from "@/hooks/usePull";
 import { useRows, type Row } from "@/hooks/useRows";
 import { makeStyles } from "@/theme/theme";
+import { blocksInView, inBlocks } from "@/utils/blocks";
 import { moment } from "@/utils/format";
 import type { Asset } from "@/utils/matching";
 import { assetKey } from "@/utils/symbols";
@@ -22,11 +22,6 @@ const FILLED = "Kept on this device. The bookmark takes an asset off the list.";
 
 /** Rows count once they have been in view this long, so a fast scroll does not ask for all it passes. */
 const IN_VIEW = { itemVisiblePercentThreshold: 10, minimumViewTime: 150 };
-/** How far below the screen the rows are already asked for. */
-const ROWS_AHEAD = 3;
-
-/** Enough whole requests to hold `count` rows. */
-const wholeRequests = (count: number) => Math.ceil(count / MAX_QUOTES) * MAX_QUOTES;
 
 const watchButton = ({ assetType, symbol }: Asset, name: string) => <WatchButton assetType={assetType} symbol={symbol} name={name} />;
 
@@ -36,17 +31,15 @@ export function WatchlistScreen() {
   const { items, isReady } = useWatchlist();
   const open = useOpenForecast();
   // One request holds 12 assets, so a long list asks for more only when someone scrolls there.
-  const [wanted, setWanted] = useState(MAX_QUOTES);
+  const [seen, setSeen] = useState<readonly number[]>([0]);
   // A list may not get another function here later on, so this one knows nothing of the screen.
   const look = useCallback(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
-    const last = Math.max(0, ...viewableItems.map(({ index }) => index ?? 0));
-    setWanted((before) => Math.max(before, wholeRequests(last + 1 + ROWS_AHEAD)));
+    setSeen((before) => blocksInView(before, viewableItems.flatMap(({ index }) => index ?? [])));
   }, []);
   const assets = useMemo(() => items.map(({ assetType, symbol, name }) => ({ assetType, symbol, name })), [items]);
-  const asked = useMemo(() => assets.slice(0, wanted), [assets, wanted]);
-  const { rows, error, savedAt, refresh, retryRow } = useRows(asked);
+  const wanted = useMemo(() => inBlocks(assets, seen), [assets, seen]);
+  const { rows, error, savedAt, retry, refresh, retryRow } = useRows(assets, wanted);
   const pull = usePull(refresh);
-  const all = useMemo<Row[]>(() => [...rows, ...assets.slice(wanted).map((asset) => ({ asset }))], [rows, assets, wanted]);
 
   const renderRow = useCallback(({ item }: { item: Row }) => (
     <AssetRow row={item} isStacked={isLargeText} onOpen={open} onRetry={retryRow} renderAction={watchButton} />
@@ -55,7 +48,7 @@ export function WatchlistScreen() {
     <View style={styles.screen}>
       <Masthead />
       <FlatList
-        data={all}
+        data={rows}
         keyExtractor={({ asset }) => assetKey(asset)}
         renderItem={renderRow}
         onViewableItemsChanged={look}
@@ -70,7 +63,7 @@ export function WatchlistScreen() {
             <Heading level={1}>Your watchlist</Heading>
             {isReady && <Copy tone="ink2">{items.length === 0 ? EMPTY : FILLED}</Copy>}
             {error && (
-              <FailureNote error={error} onRetry={refresh} instead={savedAt ? `These rows were saved on ${moment(savedAt)}.` : undefined} />
+              <FailureNote error={error} onRetry={retry} instead={savedAt ? `These rows were saved on ${moment(savedAt)}.` : undefined} />
             )}
           </View>
         )}

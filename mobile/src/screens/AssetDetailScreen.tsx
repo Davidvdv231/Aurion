@@ -33,7 +33,7 @@ import { makeStyles } from "@/theme/theme";
 import { day, days, moment, price } from "@/utils/format";
 import { progressText } from "@/utils/progress";
 import { shareForecast } from "@/utils/share";
-import { shownSymbol } from "@/utils/symbols";
+import { shownName, shownSymbol } from "@/utils/symbols";
 import { assetName, midpointWords, missingClose, spoken, STILL_WORKING } from "@/utils/words";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Forecast">;
@@ -156,11 +156,10 @@ function useHeaderActions(navigation: Props["navigation"], params: ForecastParam
       if (result === "failed") show({ text: "The forecast could not be shared. Try again." });
     };
     navigation.setOptions({
-      title: params.symbol,
       headerRight: () => (
         <View style={{ flexDirection: "row" }}>
           {canWatch && <WatchButton assetType={params.assetType} symbol={params.symbol} name={name} />}
-          {forecast && <IconButton icon="share" label={`Share the forecast for ${name}`} onPress={share} testID="share" />}
+          {forecast && <IconButton icon="share" label={`Share the forecast for ${shownName({ symbol: params.symbol, name })}`} onPress={share} testID="share" />}
         </View>
       ),
     });
@@ -172,7 +171,7 @@ function Identity({ name, symbol, forecast }: { name: string; symbol: string; fo
   return (
     <View>
       <Heading level={1}>
-        {name === symbol ? shownSymbol(symbol) : name}
+        {shownName({ symbol, name })}
         {name !== symbol && <Copy size="title" tone="ink2">{`  ${shownSymbol(symbol)}`}</Copy>}
       </Heading>
       {forecast && (

@@ -88,6 +88,9 @@ class FakeApi:
         self.failing: set[str] = set()
         self.predictions: list[dict[str, Any]] = []
         self.quoted: list[list[str]] = []
+        self.is_limited = False
+        # A list here keeps the requests for rows until `release` answers them.
+        self.held: list[Route] | None = None
         self.unexpected: list[str] = []
 
     def handle(self, route: Route) -> None:
@@ -97,6 +100,18 @@ class FakeApi:
         if route.request.method == "OPTIONS":
             route.fulfill(status=204, headers=CORS)
             return
+        if self.held is not None and "/api/quotes" in route.request.url:
+            self.held.append(route)
+            return
+        self._reply(route)
+
+    def release(self) -> None:
+        """Answers the requests for rows that are waiting. New ones wait again."""
+        waiting, self.held = self.held or [], []
+        for route in waiting:
+            self._reply(route)
+
+    def _reply(self, route: Route) -> None:
         status, body = self._answer(route)
         route.fulfill(
             status=status, headers=CORS, content_type="application/json", body=json.dumps(body)
@@ -107,6 +122,9 @@ class FakeApi:
         query = {name: values[0] for name, values in parse_qs(address.query).items()}
         if address.path == "/api/predict":
             return self._predict(json.loads(route.request.post_data or "{}"))
+        if address.path == "/api/quotes" and self.is_limited:
+            self.quoted.append(query["symbols"].split(","))
+            return 429, {"error": {"code": "rate_limited", "message": "", "retryable": True}}
         if address.path == "/api/quotes":
             return 200, self._quotes(query["symbols"].split(","))
         if address.path == "/api/top-assets" and not self.has_suggestions:
@@ -285,6 +303,18 @@ def watched(*symbols: str) -> str:
         for s in symbols
     ]
     return f"localStorage.setItem('watchlist-v1', {json.dumps(json.dumps(items))})"
+
+
+def scroll_to_row(page: Page, symbol: str) -> Any:
+    """Scrolls the list down, as a reader does, until the row is on the screen."""
+    row = page.get_by_test_id(f"row-{symbol}")
+    page.mouse.move(180, 500)
+    for _ in range(60):
+        if row.count() and (box := row.bounding_box()) and box["y"] < 500:
+            break
+        page.mouse.wheel(0, 400)
+        page.wait_for_timeout(40)
+    return row
 
 
 # A browser has no pull to refresh, so its handler is found in React and called from there.
@@ -609,16 +639,58 @@ def test_a_long_watchlist_fills_in_the_rows_that_are_looked_at(
     page.wait_for_timeout(500)
     assert [len(asked) for asked in api.quoted] == [12], "rows further down can wait"
 
-    page.mouse.move(180, 500)
     for symbol in ("S20", "S40", "S59"):
-        row = page.get_by_test_id(f"row-{symbol}")
-        for _ in range(60):
-            if row.count() and (box := row.bounding_box()) and box["y"] < 500:
-                break
-            page.mouse.wheel(0, 400)
-            page.wait_for_timeout(40)
-        expect(row).to_contain_text("$101 to $117")
+        expect(scroll_to_row(page, symbol)).to_contain_text("$101 to $117")
     assert max(len(asked) for asked in api.quoted) == 12
+
+
+def test_scrolling_a_watchlist_does_not_throw_a_running_request_away(
+    open_app: OpenApp, api: FakeApi
+) -> None:
+    # Regression: each dozen rows that came into view cancelled the request for the first ones.
+    api.held = []
+    page = open_app("/watchlist", saved=watched(*(f"S{index:02}" for index in range(60))))
+    cancelled: list[str] = []
+    page.on("requestfailed", lambda request: cancelled.append(request.url))
+    expect(page.get_by_test_id("row-S00")).to_be_visible()
+    row = scroll_to_row(page, "S59")
+    page.wait_for_timeout(400)
+    assert len(api.held) == 1
+
+    # Then the rows on the screen, before those that were only passed on the way.
+    api.release()
+    page.wait_for_timeout(300)
+    api.release()
+    expect(row).to_contain_text("$101 to $117")
+    for _ in range(4):
+        page.wait_for_timeout(200)
+        api.release()
+    asked = [symbol for symbols in api.quoted for symbol in symbols]
+    assert len(asked) == len(set(asked))
+    assert cancelled == []
+
+
+def test_scrolling_does_not_ask_again_while_the_server_refuses(
+    open_app: OpenApp, api: FakeApi
+) -> None:
+    api.is_limited = True
+    page = open_app("/watchlist", saved=watched(*(f"S{index:02}" for index in range(60))))
+    failure = page.get_by_test_id("failure")
+    expect(failure).to_contain_text("You can ask again in")
+    scroll_to_row(page, "S40")
+    page.wait_for_timeout(400)
+    assert len(api.quoted) == 1
+
+
+def test_a_numbered_coin_goes_by_its_own_code_everywhere(open_app: OpenApp, api: FakeApi) -> None:
+    # Regression: the header kept Yahoo's number, above a heading without it.
+    api.is_down = True
+    page = open_app("/forecast/crypto/UNI7083-USD")
+    expect(page.get_by_test_id("failure")).to_be_visible()
+    expect(page).to_have_title(re.compile("^UNI-USD"))
+    page.get_by_role("button", name="Add UNI-USD to your watchlist").click()
+    expect(page.get_by_text("UNI-USD added to your watchlist.").first).to_be_visible()
+    expect(page.get_by_text("UNI7083")).to_have_count(0)
 
 
 @pytest.mark.parametrize("problem", ["empty watchlist", "no suggestions", "no server", "none"])

@@ -7,7 +7,7 @@ import {
   createOrderedWriter, MAX_WATCHED, parseWatchlist, removeItem, restoreItem, WATCHLIST_KEY, type WatchlistItem,
 } from "@/storage/watchlist";
 import { tick } from "@/utils/haptics";
-import { isSameAsset } from "@/utils/symbols";
+import { isSameAsset, shownName } from "@/utils/symbols";
 
 interface WatchlistValue {
   items: readonly WatchlistItem[];
@@ -70,7 +70,7 @@ export function WatchlistProvider({ children }: { children: React.ReactNode }) {
     }
     tick();
     save([...latest.current, { symbol, name, assetType, addedAt: new Date().toISOString() }]);
-    show({ text: `${name} added to your watchlist.` });
+    show({ text: `${shownName({ symbol, name })} added to your watchlist.` });
   }, [save, show]);
 
   const remove = useCallback((asset: AssetId) => {
@@ -79,7 +79,7 @@ export function WatchlistProvider({ children }: { children: React.ReactNode }) {
     tick();
     save(left);
     show({
-      text: `${removal.item.name} removed from your watchlist.`,
+      text: `${shownName(removal.item)} removed from your watchlist.`,
       action: { label: "Undo", run: () => save(restoreItem(latest.current, removal)) },
     });
   }, [save, show]);

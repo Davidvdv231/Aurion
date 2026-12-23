@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RequestCancelled, toApiError, type ApiError } from "@/api/errors";
 import { useReturn } from "@/hooks/useReturn";
 import { market, type RowResult } from "@/services/marketService";
+import { createRowQueue } from "@/services/rowQueue";
 import { rowKey } from "@/storage/savedRows";
 import type { Asset } from "@/utils/matching";
 import { assetKey } from "@/utils/symbols";
@@ -19,7 +20,9 @@ export interface Rows {
   error: ApiError | null;
   /** When the oldest row was saved, if saved rows are standing in. */
   savedAt: string | null;
-  /** Asks for every row again. Done when the answer is in, or has failed. */
+  /** Asks for the rows that are missing. Done when they are in, or a request has failed. */
+  retry: () => Promise<void>;
+  /** Asks for every wanted row again. */
   refresh: () => Promise<void>;
   /** Asks again for one asset that failed. */
   retryRow: (asset: Asset) => void;
@@ -30,13 +33,24 @@ interface Copy {
   madeAt: string;
 }
 
-/** Market rows for `assets`: saved ones at once, then new ones behind them. */
-export function useRows(assets: readonly Asset[]): Rows {
+const keyOf = (assets: readonly Asset[]) => assets.map(assetKey).join(",");
+
+/**
+ * Market rows for `assets`: saved ones at once, then new ones behind them. Only the `wanted` ones are
+ * asked for, in that order.
+ */
+export function useRows(assets: readonly Asset[], wanted: readonly Asset[] = assets): Rows {
   const [answers, setAnswers] = useState<ReadonlyMap<string, RowResult>>(new Map());
   const [copies, setCopies] = useState<ReadonlyMap<string, Copy>>(new Map());
   const [error, setError] = useState<ApiError | null>(null);
-  const request = useRef<AbortController | null>(null);
-  const key = assets.map(assetKey).join(",");
+  const hasFailed = useRef(false);
+  const shownKey = useRef("");
+  const [queue] = useState(() => createRowQueue(market, (part, results) => {
+    setAnswers((known) => new Map([...known, ...part.map((asset, index) => [assetKey(asset), results[index]] as const)]));
+  }));
+  // The keys stand for the lists, which can be new arrays on every render.
+  const key = keyOf(assets);
+  const wantedKey = keyOf(wanted);
 
   useEffect(() => {
     let isActive = true;
@@ -47,48 +61,45 @@ export function useRows(assets: readonly Asset[]): Rows {
   }, []);
 
   const load = useCallback(async () => {
-    request.current?.abort();
-    if (assets.length === 0) return;
-    const own = new AbortController();
-    request.current = own;
+    hasFailed.current = false;
     setError(null);
     try {
-      const results = await market.loadRows(assets, own.signal);
-      if (own.signal.aborted) return;
-      setAnswers((known) => new Map([...known, ...assets.map((asset, index) => [assetKey(asset), results[index]] as const)]));
+      await queue.load(wanted);
     } catch (failure: unknown) {
-      if (own.signal.aborted || failure instanceof RequestCancelled) return;
+      if (failure instanceof RequestCancelled) return;
+      hasFailed.current = true;
       setError(toApiError(failure));
     }
-    // The key stands for the list, which is a new array on every render.
-  }, [key]);
+  }, [wantedKey, queue]);
 
   useEffect(() => {
-    void load();
-    return () => request.current?.abort();
-  }, [load]);
-
-  const refresh = useCallback(() => {
-    market.forgetRows(assets);
-    return load();
+    const isNewList = shownKey.current !== key;
+    shownKey.current = key;
+    // After a failure the reader says when to ask again. Scrolling does not.
+    if (isNewList || !hasFailed.current) void load();
   }, [key, load]);
 
+  useEffect(() => () => queue.stop(), [queue]);
+
+  const refresh = useCallback(() => {
+    queue.forget(wanted);
+    return load();
+  }, [wantedKey, load, queue]);
+
   const retryRow = useCallback((asset: Asset) => {
-    market.forgetRows([asset]);
+    queue.forget([asset]);
     void load();
-  }, [load]);
+  }, [load, queue]);
 
   useReturn((reason) => {
     if (reason === "active" || error?.kind === "offline") void load();
   });
 
   return useMemo(() => {
-    const rows = assets.map((asset) => {
-      const answer = answers.get(assetKey(asset)) ?? market.freshRow(asset) ?? undefined;
-      return { asset, result: answer ?? copies.get(assetKey(asset))?.result };
-    });
-    const standIns = assets.filter((asset) => !answers.has(assetKey(asset)))
-      .flatMap((asset) => copies.get(assetKey(asset))?.madeAt ?? []);
-    return { rows, error, savedAt: [...standIns].sort()[0] ?? null, refresh, retryRow };
-  }, [key, answers, copies, error, refresh, retryRow]);
+    const answerTo = (asset: Asset) => market.freshRow(asset) ?? answers.get(assetKey(asset));
+    const copyOf = (asset: Asset) => copies.get(assetKey(asset));
+    const rows = assets.map((asset) => ({ asset, result: answerTo(asset) ?? copyOf(asset)?.result }));
+    const standIns = assets.filter((asset) => !answerTo(asset)).flatMap((asset) => copyOf(asset)?.madeAt ?? []);
+    return { rows, error, savedAt: standIns.sort()[0] ?? null, retry: load, refresh, retryRow };
+  }, [key, answers, copies, error, load, refresh, retryRow]);
 }

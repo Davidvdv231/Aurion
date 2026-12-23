@@ -21,7 +21,7 @@ import { useSuggestions } from "@/hooks/useSuggestions";
 import { makeStyles } from "@/theme/theme";
 import { moment } from "@/utils/format";
 import { resolveText, type Asset } from "@/utils/matching";
-import { assetKey, shownSymbol } from "@/utils/symbols";
+import { assetKey, shownName } from "@/utils/symbols";
 
 const LEAD = "How far each price could move in the next 30 trading days, and how often such a range held.";
 const KINDS = [{ value: "stock" as const, label: "Stocks" }, { value: "crypto" as const, label: "Crypto" }];
@@ -121,7 +121,7 @@ function OpenedRecently({ onOpen }: { onOpen: (asset: Asset) => void }) {
       <View style={styles.recent}>
         {assets.map((asset) => (
           <Pressable key={assetKey(asset)} role="link" onPress={() => onOpen(asset)} style={({ pressed }) => [styles.link, pressed && styles.pressed]}>
-            <Copy style={styles.linkText}>{asset.name ?? shownSymbol(asset.symbol)}</Copy>
+            <Copy style={styles.linkText}>{shownName(asset)}</Copy>
           </Pressable>
         ))}
       </View>

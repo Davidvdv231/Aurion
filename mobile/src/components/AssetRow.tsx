@@ -13,7 +13,7 @@ import { makeStyles } from "@/theme/theme";
 import { describeFailure } from "@/utils/failures";
 import { day, price, shortDay } from "@/utils/format";
 import type { Asset } from "@/utils/matching";
-import { shownSymbol } from "@/utils/symbols";
+import { shownName, shownSymbol } from "@/utils/symbols";
 import { assetName, conditionWords, distance, rangeEnds, shortRecord } from "@/utils/words";
 
 const MINI = { width: 124, height: 72 };
@@ -32,7 +32,7 @@ interface AssetRowProps {
 export const AssetRow = memo(function AssetRow({ row, isStacked, onOpen, onRetry, renderAction }: AssetRowProps) {
   const styles = useStyles();
   const { asset, result } = row;
-  const name = result?.quote ? assetName(result.quote) : asset.name ?? shownSymbol(asset.symbol);
+  const name = result?.quote ? assetName(result.quote) : shownName(asset);
   return (
     <View style={styles.row} testID={`row-${asset.symbol}`}>
       <Pressable
